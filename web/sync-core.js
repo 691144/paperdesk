@@ -215,6 +215,12 @@
   /* ---------- sync loop ---------- */
   class ConflictError extends Error { constructor() { super('The cloud copy changed while saving'); this.code = 'conflict'; } }
   class AuthError extends Error { constructor(m) { super(m || 'Sign-in needed'); this.code = 'auth'; } }
+  /** Raised instead of writing when a sync would remove a large share of the notes. */
+  class MassDeleteError extends Error {
+    constructor(removed, total) { super(`This sync would delete ${removed} of ${total} notes. Nothing was changed.`); this.code = 'mass-delete'; this.removed = removed; this.total = total; }
+  }
+  const GUARD_MIN_NOTES = 10, GUARD_SHARE = 0.2, SNAPSHOT_KEEP = 30;
+  const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
 
   /** kv: { get(k), set(k, v) } with JSON values. */
   class SyncEngine {
@@ -222,18 +228,44 @@
       Object.assign(this, { provider, kv, getBoards, applyBoards, blobs, now });
       this.tracker = new Tracker(kv.get('seen') || {});
       this.uploaded = new Set(kv.get('uploaded') || []);
-      this.running = null; this.again = false;
+      this.running = null; this.again = false; this.allowDeletes = false;
     }
-    sync() {
+    /** opts.allowDeletes: let this run remove many notes (the user confirmed it). */
+    sync(opts = {}) {
       if (this.running) { this.again = true; return this.running; }
       this.running = (async () => {
         try {
           let result;
+          this.allowDeletes = !!opts.allowDeletes;
           do { this.again = false; result = await this._once(); } while (this.again);
           return result;
-        } finally { this.running = null; }
+        } finally { this.running = null; this.allowDeletes = false; }
       })();
       return this.running;
+    }
+    /** Snapshots: one copy of the merged sync file per day, the last SNAPSHOT_KEEP days. */
+    listSnapshots() { return (this.kv.get('snapDays') || []).slice().sort().reverse(); }
+    restoreSnapshot(day) {
+      const doc = this.kv.get('snap.' + day);
+      if (!doc) throw new Error('No snapshot for ' + day);
+      this.applyBoards(denormalize(doc, this.getBoards(), this.blobs));
+    }
+    _snapshot(doc) {
+      const day = dayOf(this.now());
+      const days = this.kv.get('snapDays') || [];
+      if (days.includes(day)) return;
+      this.kv.set('snap.' + day, doc);
+      const keep = [day, ...days].sort().reverse();
+      for (const old of keep.slice(SNAPSHOT_KEEP)) this.kv.set('snap.' + old, null);
+      this.kv.set('snapDays', keep.slice(0, SNAPSHOT_KEEP));
+    }
+    /* Counts notes this device still has that the sync would remove, i.e. deleted on another device.
+       Notes deleted here are not counted: deleting them is the user's own action. */
+    _guardDeletes(base, local, merged) {
+      if (this.allowDeletes) return;
+      const before = Object.keys(base.notes || {});
+      const gone = before.filter((id) => local.notes[id] && !merged.notes[id]).length;
+      if (before.length >= GUARD_MIN_NOTES && gone > before.length * GUARD_SHARE) throw new MassDeleteError(gone, before.length);
     }
     async _once() {
       const base = this.kv.get('base');
@@ -244,6 +276,7 @@
         remoteDoc = remote ? remote.doc : null;
         if (remoteDoc) ({ doc: merged, conflicts } = merge3(base, local, remoteDoc));
         else merged = local;
+        if (base) this._guardDeletes(base, local, merged);
         for (const h of refsOf(merged)) {
           if (this.uploaded.has(h) || !this.blobs.has(h)) continue;
           await this.provider.writeBlob(h, this.blobs.get(h)); this.uploaded.add(h);
@@ -258,6 +291,7 @@
         if (v != null) { this.blobs.put(h, v); this.uploaded.add(h); }
       }
       this.kv.set('base', merged);
+      this._snapshot(merged);
       this.kv.set('uploaded', [...this.uploaded]);
       // keep any edits made on this device while the sync was running
       const now2 = await normalize(this.getBoards(), { tracker: this.tracker, blobs: this.blobs, now: this.now() });
@@ -271,5 +305,5 @@
     }
   }
 
-  return { canon, strHash, sha256, normalize, denormalize, merge3, sameDoc, refsOf, BlobStore, Tracker, SyncEngine, ConflictError, AuthError, BLOB_PREFIX, emptyDoc };
+  return { canon, strHash, sha256, normalize, denormalize, merge3, sameDoc, refsOf, BlobStore, Tracker, SyncEngine, ConflictError, AuthError, MassDeleteError, BLOB_PREFIX, emptyDoc };
 });

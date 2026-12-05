@@ -71,17 +71,19 @@
     clearTimeout(st.timer);
     if (st.engine && connected()) st.timer = setTimeout(run, delay);
   }
-  async function run(trigger = 'auto') {
+  async function run(trigger = 'auto', opts = {}) {
     if (!st.engine || !connected()) return;
+    if (st.status === 'paused' && trigger !== 'manual') return;   // waits for the user's answer
     if (!navigator.onLine) { setStatus('offline'); return; }
     if (isTyping() && trigger === 'auto') { schedule(1500); return; }
     setStatus('syncing');
     try {
-      const r = await st.engine.sync();
+      const r = await st.engine.sync(opts);
       st.last = Date.now(); ls.set('pd.sync.last', st.last); st.backoff = 0;
       setStatus('ok');
       if (r.conflicts) toast(`Merged changes from another device (${r.conflicts} edited on both — see "Conflict copy" notes)`);
     } catch (e) {
+      if (e.code === 'mass-delete') { clearTimeout(st.timer); setStatus('paused', e.message); return; }
       if (e.code === 'auth') { setStatus('needsAuth', e.message); renewSilently(trigger); return; }
       setStatus(e.code === 'network' ? 'offline' : 'error', e.message || String(e));
       st.backoff = Math.min(Math.max(st.backoff * 2, 15000), 300000);
@@ -134,7 +136,7 @@
   function label() {
     if (!st.type) return 'This device';
     if (!connected()) return 'Not connected';
-    return { syncing: 'Syncing…', offline: 'Offline', needsAuth: 'Reconnect', error: 'Sync issue' }[st.status] || 'Synced';
+    return { syncing: 'Syncing…', offline: 'Offline', needsAuth: 'Reconnect', error: 'Sync issue', paused: 'Sync paused' }[st.status] || 'Synced';
   }
   function paintButton() {
     const b = $('#sync-btn'); if (!b) return;
@@ -145,7 +147,9 @@
   css.textContent = `
     #sync-btn[data-state="local"] svg, #sync-btn[data-state="off"] svg { color: var(--ink-3); }
     #sync-btn[data-state="syncing"] svg { color: var(--accent); animation: pd-pulse 1s ease-in-out infinite; }
-    #sync-btn[data-state="error"] svg, #sync-btn[data-state="needsAuth"] svg, #sync-btn[data-state="offline"] svg { color: var(--danger); }
+    #sync-btn[data-state="error"] svg, #sync-btn[data-state="needsAuth"] svg, #sync-btn[data-state="offline"] svg, #sync-btn[data-state="paused"] svg { color: var(--danger); }
+    .pd-sync-snaps { margin-top: 12px; display: grid; gap: 6px; }
+    .pd-sync-snap { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
     @keyframes pd-pulse { 50% { opacity: .35; } }
     .pd-sync-status { padding: 10px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line); font-size: 13.5px; line-height: 1.45; }
     .pd-sync-status.bad { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
@@ -170,13 +174,25 @@
       offline: `Offline. Changes are kept here and sync when you're back online. ${when}`,
       needsAuth: `${name} needs you to sign in again.`,
       error: `Sync problem: ${esc(st.error)} ${when}`,
+      paused: `<b>Sync paused.</b> ${esc(st.error)} Nothing on this device was changed. Allow it only if you meant to remove those notes.`,
     }[st.status] || `Up to date. ${when}`;
-    const bad = ['offline', 'needsAuth', 'error'].includes(st.status);
+    const bad = ['offline', 'needsAuth', 'error', 'paused'].includes(st.status);
+    const action = {
+      needsAuth: `<button type="button" class="btn primary" data-act="reconnect">Sign in again</button>`,
+      paused: `<button type="button" class="btn primary" data-act="allow-deletes">Allow these deletions</button>`,
+    }[st.status] || `<button type="button" class="btn primary" data-act="sync" ${st.status === 'syncing' ? 'disabled' : ''}>Sync now</button>`;
     return `<div class="pd-sync-status${bad ? ' bad' : ''}">Connected to <b>${name}</b>${who}.<br/>${line}
       <div class="pd-sync-row">
-        ${st.status === 'needsAuth' ? `<button type="button" class="btn primary" data-act="reconnect">Sign in again</button>` : `<button type="button" class="btn primary" data-act="sync" ${st.status === 'syncing' ? 'disabled' : ''}>Sync now</button>`}
+        ${action}
         <button type="button" class="btn ghost" data-act="disconnect">Disconnect</button>
-      </div></div>`;
+      </div>${snapshotsHtml()}</div>`;
+  }
+  function snapshotsHtml() {
+    const days = st.engine ? st.engine.listSnapshots() : [];
+    if (!days.length) return '';
+    return `<div class="pd-sync-snaps"><div class="pd-sync-note">Daily copies of your desks, kept for 30 days. Restoring replaces what's here now and syncs the change.</div>
+      ${days.slice(0, 10).map((d) => `<div class="pd-sync-snap"><span>${esc(d)}</span><button type="button" class="btn ghost" data-act="restore" data-day="${esc(d)}">Restore</button></div>`).join('')}
+      ${days.length > 10 ? `<div class="pd-sync-note">Showing the 10 most recent of ${days.length}.</div>` : ''}</div>`;
   }
   function bodyHtml() {
     const opt = (type, name, hint) => `<label class="provider"><input type="radio" name="pd-prov" value="${type}" ${st.type === (type || null) ? 'checked' : ''}/><span class="grow"><b>${name}</b><small>${hint}</small></span></label>`;
@@ -210,6 +226,13 @@
         const act = b.dataset.act;
         if (act === 'connect' || act === 'reconnect') { if (!provider()?.configured) return; await goToSignIn(st.type); }
         else if (act === 'sync') run('manual');
+        else if (act === 'allow-deletes') run('manual', { allowDeletes: true });
+        else if (act === 'restore') {
+          const day = b.dataset.day;
+          if (!confirm(`Restore your desks as they were on ${day}? Notes added or changed since then will be replaced.`)) return;
+          try { st.engine.restoreSnapshot(day); toast(`Restored the copy from ${day}`); run('manual'); }
+          catch (err) { toast(err.message || String(err)); }
+        }
         else if (act === 'disconnect') await disconnect();
         else if (act === 'backup') { dl.close(); window.PaperDeskFeatures?.backupDialog?.(); }
         else if (act === 'save-ids') {
