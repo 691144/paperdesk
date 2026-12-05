@@ -66,6 +66,14 @@ Drawings on notes are sent as pictures; voice memos and files as attachments whe
 
 **Default destination:** tick *Make this my default destination* (or press **Make this my default** after a send, or the star next to a saved destination). From then on, **S** and the paper-plane button go straight to it with one **Send** button; tick *Send right away* to skip even that (the dialog only opens if something needs attention). **Shift+S**, or *Choose another app*, always shows the full list.
 
+## Markdown and note links
+
+Text notes are written as Markdown and shown formatted on the card and in Quick Look (a preview sits under the text box). Supported: headings, **bold**, *italic*, ~~strike~~, `code`, fenced code, lists, `- [ ]` / `- [x]` checkboxes, quotes, `---`, and `[text](https://…)` links. Raw HTML is shown as text, never run.
+
+- **`[[Note title]]`** links to another note, across all desks. Type `[[` to pick a title from a list. A link to a title that doesn't exist yet is drawn dashed.
+- **Backlinks**: the Info panel of Quick Look lists the notes that link to this one, and *unlinked mentions* of its title, each with a **Link** button.
+- **Renames keep links**: when you rename a note, every `[[old title]]` in every desk becomes `[[new title]]`.
+
 ## Kanban, frames and tasks
 
 Every desk can also be a Kanban board. The board is another **view** of the same notes, not a copy: a note's column, order, done state, due date and tags are fields of the note, so they sync, search and send like everything else.

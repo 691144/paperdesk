@@ -159,6 +159,7 @@ function save() {
       catch { saveFailed('This device ran out of room for notes. Recent changes are not saved here.'); }
     }
     window.PaperDeskApp?.onSaved?.();
+    document.dispatchEvent(new Event('pd:saved'));
   }, 250);
 }
 
