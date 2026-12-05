@@ -220,3 +220,27 @@ test('one snapshot per day, kept for 30 days, and restore brings back an older c
   const ids = dev.boards[0].notes.map((n) => n.id).sort();
   assert.deepEqual(ids, ['gone', 'keep', 'x1', 'x2', 'x3', 'x4', 'x5', 'x6']);
 });
+
+test('a device whose clock is far behind still wins with an edit made after it synced', async () => {
+  const drive = new FakeDrive(); const fast = { t: 1_000_000 }, slow = { t: 1000 };
+  const A = device(drive, [desk('d', [note('a', { title: 'v0' })])], fast);
+  await A.engine.sync();
+  const B = device(drive, [desk('d', [])], slow);
+  await B.engine.sync();
+  fast.t += 10; find(A.boards, 'a').title = 'A edit (fast clock)';
+  await A.engine.sync(); await B.engine.sync();
+  assert.equal(find(B.boards, 'a').title, 'A edit (fast clock)');
+  slow.t += 10; find(B.boards, 'a').title = 'B edit (later, slow clock)';   // later in real order, lower on the clock
+  fast.t += 10; find(A.boards, 'a').title = 'A older edit';                  // concurrent with B's, unsynced
+  await B.engine.sync(); await A.engine.sync(); await B.engine.sync();
+  assert.equal(find(A.boards, 'a').title, find(B.boards, 'a').title, 'both end up identical');
+});
+
+test('sync reports how far another device\'s clock runs ahead', async () => {
+  const drive = new FakeDrive(); const fast = { t: 10 * 60 * 1000 }, slow = { t: 1000 };
+  const A = device(drive, [desk('d', [note('a')])], fast);
+  await A.engine.sync();
+  const B = device(drive, [desk('d', [])], slow);
+  const r = await B.engine.sync();
+  assert.ok(r.skewMs >= 9 * 60 * 1000, 'skew reported: ' + r.skewMs);
+});

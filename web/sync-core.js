@@ -72,16 +72,26 @@
   }
 
   /* ---------- change tracker: gives every entity a "last changed" time ---------- */
+  /* A change gets max(this device's clock, newest change it has seen anywhere + 1), a hybrid logical clock.
+     So an edit made after a sync always beats everything that was synced before it, even when this device's
+     clock is behind another device's. Without that, a device whose clock runs fast would win every conflict. */
   class Tracker {
-    constructor(seen = {}) { this.seen = seen; }
+    constructor(seen = {}) {
+      this.seen = seen; this.floor = 0;
+      for (const k in seen) if (seen[k].t > this.floor) this.floor = seen[k].t;
+    }
     stamp(kind, id, entity, now) {
       const h = strHash(key(entity)); const k = kind + ':' + id; const rec = this.seen[k];
-      if (!rec || rec.h !== h) this.seen[k] = { h, t: now };
+      if (!rec || rec.h !== h) { const t = now > this.floor ? now : this.floor + 1; this.floor = t; this.seen[k] = { h, t }; }
       entity._t = this.seen[k].t;
     }
     accept(doc) {
       const seen = {};
-      for (const kind of KINDS) for (const id in doc[kind]) seen[kind + ':' + id] = { h: strHash(key(doc[kind][id])), t: doc[kind][id]._t || 0 };
+      for (const kind of KINDS) for (const id in doc[kind]) {
+        const t = doc[kind][id]._t || 0;
+        seen[kind + ':' + id] = { h: strHash(key(doc[kind][id])), t };
+        if (t > this.floor) this.floor = t;
+      }
       this.seen = seen;
     }
   }
@@ -301,7 +311,9 @@
       this.tracker.accept(final);
       this.kv.set('seen', this.tracker.seen);
       if (!sameDoc(final, merged)) this.again = true;
-      return { uploaded, downloaded: changedHere, conflicts };
+      // How far ahead of this device's clock the newest change from anywhere is (another device's clock runs fast).
+      const skewMs = Math.max(0, this.tracker.floor - this.now());
+      return { uploaded, downloaded: changedHere, conflicts, skewMs };
     }
   }
 

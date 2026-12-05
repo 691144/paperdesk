@@ -150,5 +150,10 @@
   stamp();
   document.addEventListener('pd:saved', () => { if (stamp()) save(); });
 
-  window.PaperDeskViews = { group: () => pref.group, scope: () => pref.scope, sort: () => pref.sort };
+  window.PaperDeskViews = {
+    group: () => pref.group, scope: () => pref.scope, sort: () => pref.sort,
+    /** The sort, group and scope choices, for saved views. */
+    snapshot: () => ({ sort: pref.sort, group: pref.group, scope: pref.scope }),
+    apply: (o) => { for (const k of ['sort', 'group', 'scope']) if (o && o[k] !== undefined) pref[k] = o[k]; remember(); },
+  };
 })();

@@ -81,6 +81,7 @@
       const r = await st.engine.sync(opts);
       st.last = Date.now(); ls.set('pd.sync.last', st.last); st.backoff = 0;
       setStatus('ok');
+      if (r.skewMs > 5 * 60000 && !st.skewWarned) { st.skewWarned = true; toast(`A device's clock is about ${Math.round(r.skewMs / 60000)} minutes ahead of this one. Sync still keeps edits in order, but set its time to automatic.`); }
       if (r.conflicts) toast(`Merged changes from another device (${r.conflicts} edited on both — see "Conflict copy" notes)`);
     } catch (e) {
       if (e.code === 'mass-delete') { clearTimeout(st.timer); setStatus('paused', e.message); return; }

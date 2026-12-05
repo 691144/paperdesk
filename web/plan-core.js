@@ -73,5 +73,40 @@
     return true;
   }
 
-  return { PRIORITIES, PRIORITY_LABEL, todayIso, addDays, addMonths, parseRepeat, repeatLabel, nextDue, urgency, advance };
+  /** Agenda buckets for dated, open items: overdue, today, tomorrow, the next six days, later. Empty buckets are dropped. */
+  function agendaBuckets(items, now = new Date()) {
+    const t = todayIso(now), tm = addDays(t, 1), wk = addDays(t, 7);
+    const defs = [
+      { key: 'late', title: 'Overdue' },
+      { key: 'today', title: 'Today' },
+      { key: 'tomorrow', title: 'Tomorrow' },
+      { key: 'week', title: 'Next six days' },
+      { key: 'later', title: 'Later' },
+    ];
+    const out = new Map(defs.map((d) => [d.key, { ...d, items: [] }]));
+    for (const it of items) {
+      if (!it.due || it.done) continue;
+      const key = it.due < t ? 'late' : it.due === t ? 'today' : it.due === tm ? 'tomorrow' : it.due <= wk ? 'week' : 'later';
+      out.get(key).items.push(it);
+    }
+    for (const b of out.values()) b.items.sort((a, c) => (a.due || '').localeCompare(c.due || '') || (a.dueTime || '99:99').localeCompare(c.dueTime || '99:99') || (a.title || '').localeCompare(c.title || ''));
+    return defs.map((d) => out.get(d.key)).filter((b) => b.items.length);
+  }
+
+  /** Weeks of a month for a calendar grid: arrays of 7 ISO dates, Monday first. Cells outside the month are included. */
+  function monthGrid(year, month) {
+    const offset = (new Date(year, month, 1, 12).getDay() + 6) % 7;   // Monday = 0
+    const days = new Date(year, month + 1, 0).getDate();
+    const weeks = Math.ceil((offset + days) / 7);
+    const start = new Date(year, month, 1 - offset, 12);
+    const out = [];
+    for (let w = 0; w < weeks; w++) {
+      const row = [];
+      for (let d = 0; d < 7; d++) { const c = new Date(start); c.setDate(start.getDate() + w * 7 + d); row.push(iso(c)); }
+      out.push(row);
+    }
+    return out;
+  }
+
+  return { monthGrid, agendaBuckets, PRIORITIES, PRIORITY_LABEL, todayIso, addDays, addMonths, parseRepeat, repeatLabel, nextDue, urgency, advance };
 });

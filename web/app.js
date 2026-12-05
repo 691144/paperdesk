@@ -246,10 +246,11 @@ function findNote(id) { for (const b of S.boards) { const n = b.notes.find((x) =
 function ownerBoard(id) { return S.boards.find((b) => b.notes.some((n) => n.id === id)); }
 function linksFor(id) { const out = []; for (const b of S.boards) for (const l of b.links) if (l.src === id || l.dst === id) out.push(l); return out; }
 function visibleNotes(board = activeBoard()) {
-  const q = S.search.trim().toLowerCase();
+  const sp = ext.parseSearch ? ext.parseSearch(S.search) : null; const q = (sp ? sp.text : S.search).trim().toLowerCase();
   return board.notes.filter((n) => {
     if (S.badgeFilter && !n.badges.includes(S.badgeFilter)) return false;
     if (S.typeFilter && n.type !== S.typeFilter) return false;
+    if (sp && sp.test && !sp.test(n, board)) return false;
     for (const f of ext.filters) if (f(n, board) === false) return false;
     if (!q) return true;
     return [n.title, n.body, TYPES[n.type]?.label || '', ...n.tasks.map((t) => t.title), ...n.badges.map((b) => B[b]?.label || ''), ...ext.searchText.map((f) => f(n) || '')].join(' ').toLowerCase().includes(q);

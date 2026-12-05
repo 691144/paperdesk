@@ -23,6 +23,7 @@ An infinite, borderless desk for dumping thoughts, files, voice memos, web snaps
 - Undo history is cleared when changes from another device arrive, so undo can't remove them by accident.
 - On each device the workspace is saved in the browser's database (IndexedDB), which has far more room than the older localStorage (existing data moves over by itself on first launch). PaperDesk asks the browser to keep it stored persistently; if a save ever fails, a red banner says so and offers **Files & backup**.
 - Columns, frames and card order merge like everything else: two columns added on two devices are both kept, and renaming one column while moving another frame keeps both changes.
+- **Clocks:** "newer wins" does not trust each device's clock alone. A change is stamped with the later of this device's clock and the newest change it has already synced, so an edit made after a sync always beats what was synced before it, even if this device's clock runs behind. If another device's clock is more than 5 minutes ahead, a notice says so once.
 - **iPhone note:** Apple handles sign-in pages unreliably in home-screen apps. If connecting fails there, use PaperDesk in a Safari tab.
 
 Privacy details: [web/privacy.html](web/privacy.html).
@@ -99,6 +100,29 @@ In IzzyTasks, export a board (it saves a `.json` file). In PaperDesk open **File
 - a task with subtasks becomes a checklist; deeper levels of subtasks become the items' subtasks;
 - picture and document attachments become picture and file cards next to the task, linked to it.
 
+## Search operators
+
+The search box understands operators next to ordinary words, for example `meeting tag:work due:<7d -is:done`. Put `-` in front of an operator to exclude, and quotes around values with spaces (`tag:"my tag"`).
+
+| Operator | Matches |
+|---|---|
+| `type:` | note type, by id or label (`type:checklist`, `type:voice`) |
+| `tag:` | a note tag or a checklist item tag |
+| `desk:` | part of the desk name |
+| `col:` | part of a Kanban column name (`col:inbox` for notes in no column) |
+| `priority:` | `high`, `medium` or `low` |
+| `due:` | `today`, `tomorrow`, `overdue`, `week`, `none`, `any`, `<7d` (within 7 days), `>3d` (more than 3 days away), or a date `2026-03-12` |
+| `is:` | `done`, `open`, `late`, `recurring` |
+| `has:` | `due`, `tags`, `priority`, `link`, `audio`, `image`, `tasks` |
+
+Search looks at the desk you are on. To search every desk, set **Scope** to *All desks* in a list, grid or details view.
+
+## Agenda and calendar
+
+The calendar button in the top bar opens the **Agenda**: every open note and checklist item with a due date, from all desks. It is grouped as **Overdue**, **Today**, **Tomorrow**, **Next six days** and **Later**. From there you can tick an item off, move it to tomorrow, or open it. Ticking a recurring item moves it to its next date.
+
+Switch to **Month** for a calendar grid (weeks start on Monday). Drag an item onto another day to reschedule it. Dragging works with a mouse; on a phone, use **Tomorrow** in the agenda instead.
+
 ## Views: sort, group and scope
 
 The list, grid and details views have three controls in the toolbar:
@@ -109,6 +133,8 @@ The list, grid and details views have three controls in the toolbar:
 
 In the details view you can edit **due date, priority, column and tags** right in the table. The choices are remembered on this device.
 
+**Saved views**: the layers button in the top bar saves the current setup under a name and applies it later with one click. A view remembers the layout (canvas, Kanban, grid, list…), the search text, the Type and Badge filters, sort, group and scope, and for Kanban the column filter, grouping and Hide done. Applying one changes the desk you are on. Saved views are kept on this device and are not synced.
+
 ## Priority, repeats and due dates
 
 Notes and checklist items can have a **priority** (High, Medium, Low), a **due date** and a **repeat**. Use the right-click menu or an item's ⋯ menu:
@@ -118,6 +144,18 @@ Notes and checklist items can have a **priority** (High, Medium, Low), a **due d
 - **Repeat…** takes `daily`, `weekly`, `monthly`, or a number of days (`3` means every 3 days). Clear it to stop. When a recurring note or item is ticked, it opens again on its next date. It is the same item, not a copy. Monthly keeps the day, and shortens it in short months (Jan 31 → Feb 28).
 
 Due dates are coloured by urgency: **late** in red, **today**, and **soon** (tomorrow or the day after) in amber.
+
+## Documents and Focus mode
+
+For longer writing, press **W**: with a text note selected it opens that note in **Focus mode**, a quiet full-screen page; with nothing selected it starts a new document. It is also in a note's right-click menu (*Focus mode*), its sparkle menu, and as **Document** in the phone Add sheet. You get the title, a wide text column, a live word count and reading time, **Write / Preview** (Markdown, with `[[Note links]]`), a serif font option, **Ctrl/Cmd+B** and **+I**, and the `[[` note picker. Changes save as you type and undo as one step. **Esc** or **Back** returns to the desk.
+
+## Shortcuts and sharing into PaperDesk (phone)
+
+Long-press the installed app icon for shortcuts: New Text Note, Voice Memo, Checklist, Reminder, **Dictate a Note** and **Take a Photo**.
+
+On Android, once PaperDesk is installed it appears in the system **Share** sheet. Share a link, some text, a picture, a PDF, an audio clip or a text file and it lands on the desk you were last on: links become link notes, text becomes a text note (first line is the title), files become file or picture notes. The share goes through the service worker (`sw.js`) and is turned into notes by `launch.js`. iOS does not support share targets, so there use the Paste or Add files buttons.
+
+On a phone, the big **+** button opens a capture sheet instead of the small Add menu: Note, Document, Dictate, Voice memo, Photo, Task, Paste (a copied link becomes a link note, other text a text note), Files, and More… for the full menu. Wider screens are unchanged (`capture.js`).
 
 ## Look: desk themes, note styles and colours
 
@@ -150,6 +188,18 @@ Press **A** (or the sparkle button in the top bar) for the AI panel, **D** to di
 
 **Models & settings → Cloud model** lets the text features (writing help, checklists, charts, diagrams, task planning, questions about the desk) use Claude instead of the on-device model: tick *Use Claude for text* and paste your own Anthropic API key (from the Claude Console). Choose Claude Opus 5.5 (the default), Sonnet 5.5 or Haiku 5.5, and an effort level (*Low* is fastest). *Test the key* checks it. When it is on, the text of the note or desk for each request goes to Anthropic; speech to text and pictures stay on the device. The key is kept in this browser only: it is not synced and not in backups. The Anthropic library loads from jsDelivr the first time. Opus and Sonnet requests turn on Anthropic's server-side fallback, so a request one model declines can be answered by a suitable fallback model in the same call.
 
+
+### Other cloud providers
+
+In **Models & settings → Cloud model**, *Provider* also offers **OpenAI-compatible**: OpenAI, OpenRouter, or a model running on your own computer (Ollama at `http://localhost:11434/v1`, LM Studio at `http://localhost:1234/v1`). Enter the address, the model name and, for hosted services, your API key. A local model needs no key and sends nothing off the computer. Ollama needs `OLLAMA_ORIGINS` to allow this page's address before the browser may call it.
+
+### Ask my notes
+
+**A → Ask a question** searches **all desks** by default (untick the box for this desk only; select two or more notes to use just those). PaperDesk picks the eight most relevant notes with a word-ranking search (accents ignored, Greek and English both work), reads them, and answers. The answer lists the notes it used; click one to open it.
+
+## Search inside PDFs and pictures
+
+The text inside a PDF is read automatically a moment after you add it, so search, *Ask my notes* and the AI actions find it. For a picture or a scanned PDF, open the note's sparkle menu and choose **Read text (OCR)** (first 10 pages of a PDF); *Show extracted text…* lets you see or forget it. Reading happens on your device; only the reader code and language data (about 10 MB, once) come from jsDelivr. Files over 4.5 MB are kept only for the current session, as before.
 
 ## One-time setup for whoever hosts PaperDesk
 
@@ -200,6 +250,11 @@ Push the change and the site updates in a minute or two.
 | `web/ai-render.js` | Reading model output, charts as SVG, diagram layout, sketches as ink, 3D specs, audio splitting (no browser APIs; tested in Node) |
 | `web/ai-asr-worker.js`, `ai-llm-worker.js`, `ai-image-worker.js` | Background threads for Whisper (transformers.js), the language model (WebLLM) and SD-Turbo (ONNX Runtime) |
 | `web/ai-store.js` | Model files in the browser's private file system |
+| `web/launch.js`, `capture.js`, `capture.css` | App shortcuts (Dictate, Camera), the Android share target, and the phone Add sheet |
+| `web/kanban-phone.js`, `.css` | Phone Kanban: menus as bottom sheets and the column jump strip |
+| `web/retrieve-core.js` | Word-ranking search that picks notes for "Ask my notes" (no browser APIs; tested in Node) |
+| `web/doctext.js` | Reads text from PDFs and pictures (pdf.js, Tesseract OCR) so search finds it |
+| `web/focus.js`, `focus.css` | Focus mode for writing long text notes |
 | `web/config.js` | Public client IDs |
 | `web/sw.js` | Offline support; app files load network-first so updates arrive on the next launch |
 | `web/privacy.html` | Privacy page |
@@ -221,6 +276,7 @@ Push the change and the site updates in a minute or two.
 | `K` | Kanban view of the desk (`K` again goes back) |
 | `G` | Show or hide frames around each column's notes |
 | `[` `]` | Move the selected notes one column left or right |
+| `W` | Write in Focus mode: the selected text note, or a new document if nothing is selected |
 | `N` | Add anything |
 | `Ctrl/⌘ K` | Search |
 | `Ctrl/⌘ V` | Paste onto the desk (links become web snapshots) |

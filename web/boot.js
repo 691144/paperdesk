@@ -22,7 +22,7 @@
     'sync-core.js', 'sync-cloud.js', 'sync.js',
     'send-formats.js', 'send-catalog.js', 'send-connectors.js', 'send.js',
     'ai-render.js', 'ai.js', 'look.js',
-    'columns-core.js', 'tasks.js', 'kanban.js', 'fences.js', 'izzy-import.js', 'ai-tasks.js', 'markdown.js', 'notelinks.js', 'plan-core.js', 'planning.js', 'views.js',
+    'columns-core.js', 'tasks.js', 'kanban.js', 'fences.js', 'izzy-import.js', 'ai-tasks.js', 'markdown.js', 'notelinks.js', 'plan-core.js', 'planning.js', 'views.js', 'agenda.js', 'savedviews.js', 'search-core.js', 'retrieve-core.js', 'doctext.js', 'focus.js', 'search.js', 'launch.js', 'capture.js', 'kanban-phone.js',
   ];
 
   const cache = new Map();

@@ -1,0 +1,11 @@
+/* Phone capture sheet: a bottom sheet of big buttons. */
+.cap-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 10px 0 6px; }
+.cap-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 76px; padding: 10px 4px; border: 1px solid var(--line, rgba(0,0,0,.12)); border-radius: 16px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 12.5px; }
+.cap-btn:active { background: var(--accent); color: var(--on-accent); }
+@media (max-width: 719px) {
+  #dlg.cap-sheet { margin: auto 0 0 0; width: 100%; max-width: none; border-radius: 22px 22px 0 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 719px) {
+  #dlg.cap-sheet .dlg { width: 100%; max-width: 100%; box-sizing: border-box; }
+  .cap-grid { gap: 8px; }
+}

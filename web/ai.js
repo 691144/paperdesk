@@ -31,9 +31,11 @@
   /* Optional cloud model: Claude, with the user's own Anthropic API key.
      The key stays in this browser only (its own storage key, never synced or in backups). */
   const CLOUD_KEY = 'pd.ai.cloud';
-  const cloud = Object.assign({ on: false, key: '', model: 'claude-opus-5-5', effort: 'low' }, ls.get(CLOUD_KEY, {}));
+  const cloud = Object.assign({ on: false, provider: 'claude', key: '', model: 'claude-opus-5-5', effort: 'low', baseUrl: 'https://api.openai.com/v1', oaKey: '', oaModel: '' }, ls.get(CLOUD_KEY, {}));
   const saveCloud = () => ls.set(CLOUD_KEY, cloud);
-  const cloudOn = () => !!(cloud.on && cloud.key);
+  /* Provider 'claude': Anthropic with an API key. Provider 'openai': any OpenAI-compatible endpoint (OpenAI, OpenRouter, a local Ollama or LM Studio...). */
+  const cloudReady = () => cloud.provider === 'openai' ? !!(cloud.baseUrl && cloud.oaModel) : !!cloud.key;
+  const cloudOn = () => !!(cloud.on && cloudReady());
 
   /* ------------------------------------------------------------ device */
   const dev = { checked: false, gpu: false, f16: false, vendor: '', mobile: /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent), mem: navigator.deviceMemory || 8 };
@@ -250,7 +252,40 @@
     if (o.type === 'object') o.additionalProperties = false;
     return o;
   }
-  async function cloudChat(messages, { schema = null, maxTokens = 700, onText } = {}) {
+  /** Streams a chat from an OpenAI-compatible /chat/completions endpoint. */
+  async function openaiChat(messages, { schema = null, maxTokens = 700, temperature = 0.4, onText } = {}) {
+    const url = cloud.baseUrl.replace(/\/+$/, '') + '/chat/completions';
+    const ctl = new AbortController();
+    const body = { model: cloud.oaModel, messages, stream: true, max_tokens: maxTokens, temperature,
+      ...(schema ? { response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema: strictSchema(schema) } } } : {}) };
+    let res;
+    try {
+      res = await fetch(url, { method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json', ...(cloud.oaKey ? { Authorization: 'Bearer ' + cloud.oaKey } : {}) }, body: JSON.stringify(body) });
+    } catch (e) { throw new Error('Could not reach ' + cloud.baseUrl + '. Check the address and your connection.'); }
+    if (!res.ok) {
+      const t = await res.text().catch(() => '');
+      if (res.status === 401 || res.status === 403) throw new Error('The provider rejected the API key.');
+      if (res.status === 429) throw new Error('The provider is rate limiting this key. Wait a moment and try again.');
+      throw new Error(`Provider error ${res.status}: ${t.slice(0, 200)}`);
+    }
+    const reader = res.body.getReader(); const dec = new TextDecoder();
+    let out = '', buf = '';
+    for (;;) {
+      if (st.stop) { ctl.abort(); st.stop = false; throw Object.assign(new Error('Stopped'), { name: 'AbortError' }); }
+      const { done, value } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim(); if (data === '[DONE]') continue;
+        try { const d = JSON.parse(data).choices?.[0]?.delta?.content; if (d) { out += d; onText?.(out); } } catch { /* partial line */ }
+      }
+    }
+    return out;
+  }
+  const cloudChat = (messages, o) => (cloud.provider === 'openai' ? openaiChat(messages, o) : claudeChat(messages, o));
+  async function claudeChat(messages, { schema = null, maxTokens = 700, onText } = {}) {
     const { default: Anthropic } = await anthropicSdk();
     const client = new Anthropic({ apiKey: cloud.key, dangerouslyAllowBrowser: true });
     const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
@@ -353,7 +388,7 @@
   const greek = (text) => { const g = (text.match(/[Ͱ-Ͽἀ-῿]/g) || []).length, l = (text.match(/[A-Za-z]/g) || []).length; return g >= 20 && (g * 3 >= l || g >= 300); };
   const msgs = (user, { hint = true } = {}) => [{ role: 'system', content: SYS() }, { role: 'user', content: hint && greek(user) ? `${user}\n\nWrite the answer in Greek (Ελληνικά).` : user }];
   function noteText(n, max = 3000) {
-    const parts = [n.title && `Title: ${n.title}`, n.body && n.body.trim(), (n.tasks || []).map((t) => `- [${t.done ? 'x' : ' '}] ${t.title}`).join('\n'), n.url && !/^data:/.test(n.url) ? n.url : '', n.meta?.chart ? `Chart data:\n${R.chartToCSV(n.meta.chart)}` : ''];
+    const parts = [n.title && `Title: ${n.title}`, n.body && n.body.trim(), (n.tasks || []).map((t) => `- [${t.done ? 'x' : ' '}] ${t.title}`).join('\n'), n.url && !/^data:/.test(n.url) ? n.url : '', n.meta?.chart ? `Chart data:\n${R.chartToCSV(n.meta.chart)}` : '', n.meta?.text ? `Text inside the file:\n${n.meta.text}` : ''];
     return parts.filter(Boolean).join('\n').slice(0, max);
   }
   function notesText(notes, max = 4500) {
@@ -392,7 +427,7 @@
   };
 
   /* ------------------------------------------------------------ the AI panel */
-  const st = { view: 'home', prompt: '', kind: 'auto', at: null, busy: false, stop: false, title: '', out: '', error: '', result: null, notice: '', question: '' };
+  const st = { view: 'home', prompt: '', kind: 'auto', at: null, busy: false, stop: false, title: '', out: '', error: '', result: null, notice: '', question: '', askAll: true };
   let dlg = null;
   function mount() {
     dlg = document.createElement('dialog');
@@ -420,7 +455,7 @@
   const CREATE_KINDS = [['auto', 'Auto'], ['note', 'Note'], ['checklist', 'Checklist'], ['chart', 'Chart'], ['diagram', 'Diagram'], ['drawing', 'Drawing'], ['image', 'Picture'], ['model3d', '3D'], ['reminder', 'Reminders']];
   function modelsLine() {
     const bits = ['speech', 'text', 'image'].map((k) => { const m = modelOf(k); return m ? `${KIND_NAME[k]}: ${m.name}` : null; }).filter(Boolean);
-    if (cloudOn()) bits.unshift(`Writing: ${CLOUD_NAMES[cloud.model] || cloud.model} (cloud)`);
+    if (cloudOn()) bits.unshift(`Writing: ${cloudName()} (cloud)`);
     return bits.length ? esc(bits.join(' · ')) : 'Nothing downloaded yet';
   }
   function viewHome() {
@@ -447,14 +482,15 @@
   function viewAsk() {
     return head('Ask about this desk', 'home') + `<div class="sd-body">
       <label class="sd-field" for="ai-ask">Your question<input class="field" id="ai-ask" value="${esc(st.question)}" placeholder="e.g. What is due this week? Who do I need to email?" autocomplete="off"/></label>
-      <p class="sd-note">The answer uses ${A.selectedIds().length > 1 ? 'the selected notes' : 'the notes on this desk'}, read on this device.</p>
+      ${A.selectedIds().length > 1 ? '<p class="sd-note">The answer uses the selected notes.</p>' : `<label class="sd-check"><input type="checkbox" data-askall ${st.askAll ? 'checked' : ''}/> <span>Search all desks (otherwise only this one)</span></label>
+      <p class="sd-note">The most relevant notes are picked and read ${cloudOn() ? 'by ' + esc(cloudName()) + ' in the cloud' : 'on this device'}. The answer lists the notes it used; click one to open it.</p>`}
     </div><div class="sd-foot"><span class="grow"></span><button type="button" class="btn primary" data-act="ask-go">Ask</button></div>`;
   }
   function viewRun() {
     return head(st.title || 'Working…') + `<div class="sd-body">
       <div class="ai-live" id="ai-live">${liveHtml()}</div>
       <div class="ai-stream" id="ai-stream">${esc(st.out)}</div>
-    </div><div class="sd-foot"><span class="grow">${cloudOn() ? `Runs on ${esc(CLOUD_NAMES[cloud.model] || cloud.model)} in the cloud.` : 'Runs on this device. The first time, the model downloads once.'}</span><button type="button" class="btn" data-act="stop">Stop</button></div>`;
+    </div><div class="sd-foot"><span class="grow">${cloudOn() ? `Runs on ${esc(cloudName())} in the cloud.` : 'Runs on this device. The first time, the model downloads once.'}</span><button type="button" class="btn" data-act="stop">Stop</button></div>`;
   }
   function liveHtml() {
     const kind = ['speech', 'text', 'image'].find((k) => prog[k]);
@@ -476,23 +512,33 @@
       <p class="sd-note">If a model could not download, check the connection and try again. If the device ran out of memory, choose a smaller model in Models &amp; settings.</p></div>
       <div class="sd-foot"><span class="grow"></span><button type="button" class="btn ghost" data-act="models">Models &amp; settings</button><button type="button" class="btn primary" data-act="retry">Try again</button></div>`;
   }
+  const cloudName = () => (cloud.provider === 'openai' ? `${cloud.oaModel} (${hostOf(cloud.baseUrl)})` : CLOUD_NAMES[cloud.model] || cloud.model);
+  const hostOf = (u) => { try { return new URL(u).host; } catch { return u; } };
   const CLOUD_NAMES = { 'claude-opus-5-5': 'Claude Opus 5.5', 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-haiku-5-5': 'Claude Haiku 5.5' };
+  const OA_PRESETS = [['https://api.openai.com/v1', 'OpenAI'], ['https://openrouter.ai/api/v1', 'OpenRouter'], ['http://localhost:11434/v1', 'Ollama on this computer'], ['http://localhost:1234/v1', 'LM Studio on this computer']];
+  const cloudStatus = () => (cloudOn() ? `On: text features use ${cloudName()}.` : cloud.on ? 'Fill in the fields to turn it on.' : 'Off: text features use the on-device model.');
   function cloudSection() {
+    const oa = cloud.provider === 'openai';
     return `<h3>Cloud model (optional)</h3>
-      <p class="sd-note">Use Claude instead of the on-device language model for writing help, checklists, task planning and the other text features. Needs your own Anthropic API key and an internet connection. When it is on, the note text for each request is sent to Anthropic; the key stays in this browser only and is never synced or put in backups.</p>
+      <p class="sd-note">Use a cloud model instead of the on-device language model for writing help, checklists, task planning and the other text features. When it is on, the note text for each request is sent to the provider you choose (a model running on your own computer, such as Ollama, keeps it local). Keys stay in this browser only and are never synced or put in backups.</p>
       <div class="ai-cloud">
-        <label class="sd-check"><input type="checkbox" data-cloud="on" ${cloud.on ? 'checked' : ''}/> <span>Use Claude for text</span></label>
-        <label class="sd-field">API key<input class="field" type="password" data-cloud="key" value="${esc(cloud.key)}" placeholder="sk-ant-…" autocomplete="off" spellcheck="false"/></label>
+        <label class="sd-check"><input type="checkbox" data-cloud="on" ${cloud.on ? 'checked' : ''}/> <span>Use a cloud model for text</span></label>
+        <label class="sd-field">Provider<select class="field" data-cloud="provider"><option value="claude" ${oa ? '' : 'selected'}>Claude (Anthropic)</option><option value="openai" ${oa ? 'selected' : ''}>OpenAI-compatible (OpenAI, OpenRouter, Ollama, LM Studio…)</option></select></label>
+        ${oa ? `<label class="sd-field">Address<input class="field" data-cloud="baseUrl" list="ai-oa-presets" value="${esc(cloud.baseUrl)}" placeholder="https://api.openai.com/v1" spellcheck="false"/></label>
+          <datalist id="ai-oa-presets">${OA_PRESETS.map(([u, l]) => `<option value="${u}">${l}</option>`).join('')}</datalist>
+          <label class="sd-field">Model name<input class="field" data-cloud="oaModel" value="${esc(cloud.oaModel)}" placeholder="the model id your provider lists" spellcheck="false"/></label>
+          <label class="sd-field">API key (not needed for a model on this computer)<input class="field" type="password" data-cloud="oaKey" value="${esc(cloud.oaKey)}" autocomplete="off" spellcheck="false"/></label>`
+        : `<label class="sd-field">API key<input class="field" type="password" data-cloud="key" value="${esc(cloud.key)}" placeholder="sk-ant-…" autocomplete="off" spellcheck="false"/></label>
         <div class="sd-choice"><label class="sd-field">Model<select class="field" data-cloud="model">${Object.entries(CLOUD_NAMES).map(([id, nm]) => `<option value="${id}" ${cloud.model === id ? 'selected' : ''}>${nm}</option>`).join('')}</select></label>
-        <label class="sd-field">Effort<select class="field" data-cloud="effort">${[['low', 'Low (fastest)'], ['medium', 'Medium'], ['high', 'High (most careful)']].map(([v, l]) => `<option value="${v}" ${cloud.effort === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
-        <div class="sd-choice"><button type="button" class="btn" data-act="cloud-test">Test the key</button><span class="sd-note ai-inline" id="ai-cloud-status">${cloudOn() ? 'On: text features use Claude.' : cloud.on ? 'Add a key to turn it on.' : 'Off: text features use the on-device model.'}</span></div>
+        <label class="sd-field">Effort<select class="field" data-cloud="effort">${[['low', 'Low (fastest)'], ['medium', 'Medium'], ['high', 'High (most careful)']].map(([v, l]) => `<option value="${v}" ${cloud.effort === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`}
+        <div class="sd-choice"><button type="button" class="btn" data-act="cloud-test">Test the connection</button><span class="sd-note ai-inline" id="ai-cloud-status">${esc(cloudStatus())}</span></div>
       </div>`;
   }
   async function testCloud() {
     const el = $('#ai-cloud-status', dlg); if (el) el.textContent = 'Testing…';
-    if (!cloud.key) { if (el) el.textContent = 'Enter a key first.'; return; }
+    if (!cloudReady()) { if (el) el.textContent = cloud.provider === 'openai' ? 'Enter the address and model name first.' : 'Enter a key first.'; return; }
     const was = cloud.on; cloud.on = true;
-    try { const r = await cloudChat([{ role: 'user', content: 'Reply with the single word: ready' }], { maxTokens: 50 }); if (el) el.textContent = `It works (${CLOUD_NAMES[cloud.model] || cloud.model}: “${r.trim().slice(0, 30)}”).`; }
+    try { const r = await cloudChat([{ role: 'user', content: 'Reply with the single word: ready' }], { maxTokens: 50 }); if (el) el.textContent = `It works (${cloudName()}: “${r.trim().slice(0, 30)}”).`; }
     catch (e) { if (el) el.textContent = e.message; }
     finally { cloud.on = was; }
   }
@@ -569,10 +615,12 @@
   function onChange(e) {
     const el = e.target;
     if (el.dataset.lang) { const set = new Set(cfg.langs); el.checked ? set.add(el.dataset.lang) : set.delete(el.dataset.lang); cfg.langs = [...set]; if (!cfg.langs.length) cfg.langs = ['en']; saveCfg(); }
+    if (el.dataset.askall !== undefined) st.askAll = el.checked;
     if (el.dataset.anylang !== undefined) { cfg.lang = el.checked ? 'any' : 'auto'; saveCfg(); }
     if (el.dataset.cloud) {
       const k = el.dataset.cloud; cloud[k] = k === 'on' ? el.checked : el.value.trim(); saveCloud();
-      const s = $('#ai-cloud-status', dlg); if (s) s.textContent = cloudOn() ? 'On: text features use Claude.' : cloud.on ? 'Add a key to turn it on.' : 'Off: text features use the on-device model.';
+      if (k === 'provider') { render(); return; }
+      const s = $('#ai-cloud-status', dlg); if (s) s.textContent = cloudStatus();
     }
   }
   async function download(kind) {
@@ -788,7 +836,7 @@
     items.push({ label: 'AI models and settings…', icon: 'more', action: () => open({ view: 'models' }) });
     return items;
   }
-  function noteMenu(n, anchor) { A.showMenu(anchor, [{ lbl: cloudOn() ? `AI · ${CLOUD_NAMES[cloud.model] || cloud.model}` : 'AI on this device' }, ...noteItems(n)]); }
+  function noteMenu(n, anchor) { A.showMenu(anchor, [{ lbl: cloudOn() ? `AI · ${cloudName()}` : 'AI on this device' }, ...noteItems(n)]); }
   const need = (n) => { const t = noteText(n); if (!t.trim()) { toast('This note has no text to work with'); return null; } return t; };
   function noteText2(n, key) {
     const t = need(n); if (!t) return;
@@ -880,12 +928,36 @@
     const t = notesText(scopeNotes()); if (!t) { toast('There are no notes with text here'); return; }
     run({ title: 'Finding dates…', phase: 'Reading the notes', exec: async (io) => datesResult((await chatJSON(msgs(`${P.dates()}\n\nText:\n${t}`), SCHEMA.dates, { onText: io.onText, maxTokens: 700, temperature: 0 })).items || [], null) });
   }
+  /** The notes to search for an answer: the selection, else every desk or just this one. */
+  function askPool() {
+    const sel = A.selectedIds().map(findNote).filter(Boolean);
+    if (sel.length > 1) return sel.map((n) => ({ n, desk: activeBoard().title }));
+    const boards = st.askAll ? A.S.boards.filter((b) => !b.isGroup) : [activeBoard()];
+    return boards.flatMap((b) => (b.notes || []).map((n) => ({ n, desk: b.title })));
+  }
   function askDesk() {
     const q = (st.question || '').trim(); if (!q) { $('#ai-ask', dlg)?.focus(); return; }
-    const t = notesText(scopeNotes(), 5000);
-    run({ title: 'Answering…', phase: 'Reading the notes', exec: async (io) => {
-      const out = R.cleanText(await chat(msgs(`Answer the question using only these notes. If the notes do not say, answer that you could not find it.\n\nNotes:\n${t || '(no notes)'}\n\nQuestion: ${q}`), { onText: io.onText, maxTokens: 700 }));
-      return textResult(q.slice(0, 60), out, null, 'new');
+    const pool = askPool().map((x) => ({ ...x, text: noteText(x.n, 2500) })).filter((x) => x.text);
+    // Most relevant notes first, so a large collection still fits; if nothing matches the words, read the first notes.
+    const hits = window.PDRetrieve ? window.PDRetrieve.rank(q, pool.map((x, i) => ({ id: i, title: x.n.title, text: x.text })), 8).map((h) => pool[h.id]) : [];
+    const picked = (hits.length ? hits : pool.slice(0, 6));
+    let ctx = '';
+    const used = [];
+    for (const x of picked) {
+      const add = `[${used.length + 1}] ${x.n.title || 'Untitled'} (desk: ${x.desk})\n${x.text.slice(0, 1400)}\n\n`;
+      if (ctx.length + add.length > 6000) break;
+      ctx += add; used.push(x);
+    }
+    run({ title: 'Answering…', phase: `Reading ${used.length} note${used.length === 1 ? '' : 's'}`, exec: async (io) => {
+      const out = R.cleanText(await chat(msgs(`Answer the question using only these numbered notes. Mention the number of each note you used, like [1]. If the notes do not say, answer that you could not find it.\n\nNotes:\n${ctx || '(no notes)'}\n\nQuestion: ${q}`), { onText: io.onText, maxTokens: 700 }));
+      const res = textResult(q.slice(0, 60), out, null, 'new');
+      const cited = new Set([...out.matchAll(/\[(\d+)\]/g)].map((m) => +m[1] - 1));
+      const src = used.map((x, i) => ({ x, i })).filter(({ i }) => !cited.size || cited.has(i));
+      if (src.length) {
+        res.html += `<div class="ai-src"><h3>Sources</h3>${src.map(({ x, i }) => `<button type="button" class="btn ghost" data-src="${esc(x.n.id)}">[${i + 1}] ${esc(x.n.title || 'Untitled')} <small>${esc(x.desk)}</small></button>`).join('')}</div>`;
+        res.mount = (box) => box.querySelectorAll('[data-src]').forEach((b) => b.addEventListener('click', () => { dlg.close(); setTimeout(() => A.openPreview(b.dataset.src), 0); }));
+      }
+      return res;
     } });
   }
 

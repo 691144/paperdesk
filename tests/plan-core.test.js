@@ -51,3 +51,32 @@ test('addDays crosses month and year ends', () => {
   assert.equal(P.addDays('2026-12-31', 1), '2027-01-01');
   assert.equal(P.addDays('2026-03-01', -1), '2026-02-28');
 });
+
+test('agenda buckets: overdue, today, tomorrow, next six days, later; done and undated items are left out', () => {
+  const now = at('2026-03-10');
+  const items = [
+    { title: 'late', due: '2026-03-08' },
+    { title: 'today-b', due: '2026-03-10', dueTime: '17:00' },
+    { title: 'today-a', due: '2026-03-10', dueTime: '09:00' },
+    { title: 'tmr', due: '2026-03-11' },
+    { title: 'week', due: '2026-03-16' },
+    { title: 'later', due: '2026-03-18' },
+    { title: 'done', due: '2026-03-10', done: true },
+    { title: 'nodate' },
+  ];
+  const b = P.agendaBuckets(items, now);
+  assert.deepEqual(b.map((x) => x.key), ['late', 'today', 'tomorrow', 'week', 'later']);
+  assert.deepEqual(b[1].items.map((x) => x.title), ['today-a', 'today-b']);
+  assert.deepEqual(P.agendaBuckets([{ title: 'x', due: '2026-03-10', done: true }], now), []);
+});
+
+test('month grid: Monday-first weeks that cover the whole month', () => {
+  const g = P.monthGrid(2026, 2); // March 2026 starts on a Sunday
+  assert.equal(g[0][0], '2026-02-23');   // the Monday before
+  assert.equal(g[0][6], '2026-03-01');   // Sunday
+  const last = g[g.length - 1];
+  assert.ok(last.includes('2026-03-31'));
+  assert.ok(g.every((w) => w.length === 7));
+  assert.equal(P.monthGrid(2026, 1)[0][0], '2026-01-26'); // February 2026 starts on a Sunday too
+  assert.equal(P.monthGrid(2027, 1).length, 4);            // February 2027 fits in four weeks from Monday 1 Feb
+});
