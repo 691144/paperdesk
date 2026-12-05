@@ -1,0 +1,4 @@
+/* Editable cells in the details table, and the view toolbar selects. */
+.table-wrap .details .cell-in { height: 28px; font-size: 12.5px; padding: 0 6px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); max-width: 150px; }
+.table-wrap .details .cell-in[type="date"] { max-width: 138px; }
+.table-wrap .details .cell-in[data-cell="tags"] { width: 130px; }

@@ -781,7 +781,7 @@ function subtitle(n) {
 }
 function renderStructured() {
   const board = activeBoard();
-  const notes = visibleNotes(board);
+  const notes = ext.arrangeNotes ? ext.arrangeNotes(board, visibleNotes(board)) : visibleNotes(board);
   const mode = board.viewMode;
   const grid = viewGroup(mode) === 'grid';
   const opts = grid ? [['symmetricalGrid', 'Even'], ['gallery', 'Gallery'], ['asymmetricalGrid', 'Mosaic']] : [['list', 'Compact'], ['detailsList', 'Details']];
@@ -824,7 +824,7 @@ function renderStructuredBody(notes) {
   } else if (mode === 'list' || isPhone()) {
     body = `<div class="list">${notes.map((n) => `<div class="lrow" data-open="${n.id}" role="button" tabindex="0"><span class="tt">${icon(TYPES[n.type].icon)}</span><div class="main"><b>${esc(n.title || 'Untitled')}</b><small>${TYPES[n.type].label} · ${esc(subtitle(n))}</small>${isPhone() && chips(n) ? `<div class="cell-badges" style="margin-top:6px">${chips(n)}</div>` : ''}</div>${isPhone() ? '' : `<div class="cell-badges">${chips(n)}</div>`}<button class="ib" data-native="${n.id}" aria-label="Open in ${TYPES[n.type].app}" title="Open in ${TYPES[n.type].app}">${icon('external')}</button></div>`).join('')}</div>`;
   } else {
-    body = `<div class="table-wrap"><table class="details"><thead><tr><th>Note</th><th>Badges</th><th>Group</th><th>Opens with</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${notes.map((n) => {
+    body = ext.renderTable ? ext.renderTable(notes) : `<div class="table-wrap"><table class="details"><thead><tr><th>Note</th><th>Badges</th><th>Group</th><th>Opens with</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${notes.map((n) => {
       const groups = [...new Set(linksFor(n.id).map((l) => l.group).filter(Boolean))];
       return `<tr data-open="${n.id}"><td><div class="cell-note"><span class="tt">${icon(TYPES[n.type].icon)}</span><div><b>${esc(n.title || 'Untitled')}</b><small>${TYPES[n.type].label} · ${esc(subtitle(n))}</small></div></div></td><td><div class="cell-badges">${chips(n)}</div></td><td>${groups.map((g) => `<span class="gname"><span class="gdot" style="--gc:${gColor(g)}"></span>${esc(g)}</span>`).join('<br/>')}</td><td class="muted" style="color:var(--ink-2)">${TYPES[n.type].app}</td><td style="text-align:right;white-space:nowrap"><button class="ib sm" data-open="${n.id}" aria-label="Quick preview">${icon('eye', 's16')}</button><button class="ib sm" data-native="${n.id}" aria-label="Open in ${TYPES[n.type].app}">${icon('external', 's16')}</button></td></tr>`;
     }).join('')}</tbody></table></div>`;

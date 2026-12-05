@@ -620,12 +620,12 @@
   ext.structuredHead.push((board) => {
     if (board.isGroup || board.viewMode === 'kanban') return '';
     const cols = K.columnsOf(board);
-    return `<select data-kb-listgroup aria-label="Group by"><option value="">Group: None</option><option value="column" ${pref.listGroup === 'column' ? 'selected' : ''}>Group: Column</option><option value="tag" ${pref.listGroup === 'tag' ? 'selected' : ''}>Group: Tag</option></select>
-      ${cols.length ? `<select data-kb-colfilter aria-label="Column"><option value="">Column: Any</option><option value="__inbox" ${pref.colFilter === '__inbox' ? 'selected' : ''}>Column: Inbox</option>${cols.map((c) => `<option value="${esc(c.id)}" ${pref.colFilter === c.id ? 'selected' : ''}>Column: ${esc(c.title)}</option>`).join('')}</select>` : ''}`;
+    return `      ${cols.length ? `<select data-kb-colfilter aria-label="Column"><option value="">Column: Any</option><option value="__inbox" ${pref.colFilter === '__inbox' ? 'selected' : ''}>Column: Inbox</option>${cols.map((c) => `<option value="${esc(c.id)}" ${pref.colFilter === c.id ? 'selected' : ''}>Column: ${esc(c.title)}</option>`).join('')}</select>` : ''}`;
   });
   ext.groupNotes = (board, notes) => {
-    if (board.isGroup || !pref.listGroup) return null;
-    if (pref.listGroup === 'tag') return tagGroups(board, notes);
+    const gv = window.PaperDeskViews ? window.PaperDeskViews.group() : pref.listGroup;
+    if (board.isGroup || (gv !== 'column' && gv !== 'tag') || (window.PaperDeskViews && window.PaperDeskViews.scope() === 'all')) return null;
+    if (gv === 'tag') return tagGroups(board, notes);
     K.ensureColumns(board);
     return columnGroups(board, notes);
   };

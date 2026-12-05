@@ -99,6 +99,16 @@ In IzzyTasks, export a board (it saves a `.json` file). In PaperDesk open **File
 - a task with subtasks becomes a checklist; deeper levels of subtasks become the items' subtasks;
 - picture and document attachments become picture and file cards next to the task, linked to it.
 
+## Views: sort, group and scope
+
+The list, grid and details views have three controls in the toolbar:
+
+- **Sort**: newest, oldest, recently edited, title A–Z or Z–A, due soonest, priority, or column.
+- **Group**: none, column, tag, type, badge, due date, or desk. Column and tag groups use the desk's columns and tags; in all desks they are grouped by desk and column.
+- **Scope**: this desk, or all desks. Each row or card shows its desk.
+
+In the details view you can edit **due date, priority, column and tags** right in the table. The choices are remembered on this device.
+
 ## Priority, repeats and due dates
 
 Notes and checklist items can have a **priority** (High, Medium, Low), a **due date** and a **repeat**. Use the right-click menu or an item's ⋯ menu:
