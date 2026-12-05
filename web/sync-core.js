@@ -144,9 +144,13 @@
   }
 
   /* ---------- three-way merge ---------- */
-  function mergeFields(b, l, r) {
-    const lWins = (l._t || 0) > (r._t || 0) || ((l._t || 0) === (r._t || 0) && key(l) >= key(r));
-    const res = {}; const conflicts = [];
+  const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  /* Merges two versions of an object key by key against their common base.
+     Plain objects inside (a desk's columns, a note's meta) merge key by key
+     too, so adding a column on one device and another column elsewhere keeps
+     both. Arrays and values are taken whole. */
+  function mergeObj(b, l, r, lWins, path, conflicts) {
+    const res = {};
     const keys = new Set([...Object.keys(l), ...Object.keys(r)]); keys.delete('_t');
     for (const k of keys) {
       const bv = b ? b[k] : undefined, lv = l[k], rv = r[k];
@@ -154,9 +158,16 @@
       if (canon(lv) === canon(rv)) v = lv;
       else if (b && canon(lv) === canon(bv)) v = rv;
       else if (b && canon(rv) === canon(bv)) v = lv;
-      else { v = lWins ? lv : rv; conflicts.push(k); }
+      else if (isObj(lv) && isObj(rv) && (bv === undefined || isObj(bv))) v = mergeObj(isObj(bv) ? bv : (b ? {} : undefined), lv, rv, lWins, path + k + '.', conflicts);
+      else { v = lWins ? lv : rv; conflicts.push(path + k); }
       if (v !== undefined) res[k] = clone(v);
     }
+    return res;
+  }
+  function mergeFields(b, l, r) {
+    const lWins = (l._t || 0) > (r._t || 0) || ((l._t || 0) === (r._t || 0) && key(l) >= key(r));
+    const conflicts = [];
+    const res = mergeObj(b, l, r, lWins, '', conflicts);
     res._t = Math.max(l._t || 0, r._t || 0);
     return { res, conflicts, loser: lWins ? r : l };
   }

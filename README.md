@@ -20,6 +20,8 @@ An infinite, borderless desk for dumping thoughts, files, voice memos, web snaps
 - Files stored: `paperdesk-sync.json`, plus one file per attachment (images, audio, PDFs), in Google Drive's hidden app-data folder or `Apps/PaperDesk` in OneDrive. PaperDesk cannot see anything else in your drive.
 - Google's sign-in lasts an hour; PaperDesk renews it without a prompt when the app is opened or brought back to the front (the page briefly reloads). If that isn't possible, the cloud button shows **Reconnect**. Microsoft's sign-in renews in the background for about a day.
 - Undo history is cleared when changes from another device arrive, so undo can't remove them by accident.
+- On each device the workspace is saved in the browser's database (IndexedDB), which has far more room than the older localStorage (existing data moves over by itself on first launch). PaperDesk asks the browser to keep it stored persistently; if a save ever fails, a red banner says so and offers **Files & backup**.
+- Columns, frames and card order merge like everything else: two columns added on two devices are both kept, and renaming one column while moving another frame keeps both changes.
 - **iPhone note:** Apple handles sign-in pages unreliably in home-screen apps. If connecting fails there, use PaperDesk in a Safari tab.
 
 Privacy details: [web/privacy.html](web/privacy.html).
@@ -63,6 +65,31 @@ Drawings on notes are sent as pictures; voice memos and files as attachments whe
 
 **Default destination:** tick *Make this my default destination* (or press **Make this my default** after a send, or the star next to a saved destination). From then on, **S** and the paper-plane button go straight to it with one **Send** button; tick *Send right away* to skip even that (the dialog only opens if something needs attention). **Shift+S**, or *Choose another app*, always shows the full list.
 
+## Kanban, frames and tasks
+
+Every desk can also be a Kanban board. The board is another **view** of the same notes, not a copy: a note's column, order, done state, due date and tags are fields of the note, so they sync, search and send like everything else.
+
+- **Kanban view** (`K`, or the board button among the views): columns of cards. Type in a column's box and press Enter to add a card (`#words` become tags, a lone web address becomes a link note); the `…` next to the box adds any other note type, including files. Drag cards between columns and columns to reorder them. Each column can collapse, change colour, be renamed, sorted by due date, or marked all done. Notes that are in no column wait in the **Inbox** column. Above the board: *Columns* or *Tags* (one column per tag: dragging a card retags it), card density (compact, normal, rich), column width, and *Hide done*.
+- **Cards show what the note is:** a picture, the ink, a mini chart, a waveform with a play button, the first page of a PDF, a progress bar and the first items of a checklist, the date of an event. Click a card to open it in Quick Look, where an extra **Task** section sets the column, done, due date and time, and tags.
+- **On the canvas** a note in a column shows a small column chip; click it to move the note. `[` and `]` move the selected notes one column left or right. Right-click → *Column*, *Mark done*, *Due date*, *Tags*.
+- **Frames** (`G` to show or hide; the *Frames* button in the top bar opens their menu) draw a frame behind the notes of each column, like desktop "fences". Drag a note into a frame to put it in that column, or out of every frame to send it back to the Inbox; double-click inside a frame to write a note in that column. Drag a frame's header to move it (in *Free*) or to reorder the columns; roll a frame up to just its title bar. Layouts:
+  - **Even**: a symmetrical grid; every frame the same size.
+  - **Mosaic**: frames share a width, and each is as tall as its notes need, packed like masonry.
+  - **Free**: place and resize frames yourself; each frame still grows to fit its notes.
+
+  The *Frames* menu also sets the number of frames per row and adds a frame. With frames on, *Tidy up* re-arranges the frames. Pinned notes stay where they are and the frames make room around them.
+- **Grid and List views** can group notes by column or by tag, and filter to one column.
+- **Checklist items** can have a due date and time, tags and one level of subtasks (the `…` on an item; Enter in a subtask adds the next one). Ticking every subtask ticks the item. Drag an item by its grip to reorder it, or out of the note onto the paper to **make it a card** (*Make it a card* is also in the item menu, in every view). Tags on items count in the Tags views and in search.
+- **Moving a note to another desk** keeps its column when that desk has a column with the same name.
+
+### Import from IzzyTasks
+
+In IzzyTasks, export a board (it saves a `.json` file). In PaperDesk open **Files & backup → Import IzzyTasks board…** and pick the file (several at once is fine). Each board becomes a new desk with the same columns, shown as frames:
+
+- tasks become cards, with their description, tags, done state, due date and time, and highlight colour;
+- a task with subtasks becomes a checklist; deeper levels of subtasks become the items' subtasks;
+- picture and document attachments become picture and file cards next to the task, linked to it.
+
 ## Look: desk themes, note styles and colours
 
 The palette button in the top bar (or a note's colour button, or right-click → *Colour and Style*) opens **Look**:
@@ -74,7 +101,7 @@ The palette button in the top bar (or a note's colour button, or right-click →
 
 ## AI on this device
 
-Press **A** (or the sparkle button in the top bar) for the AI panel, **D** to dictate a note, or use the sparkle button on a note for actions on that note. Everything runs in the browser on your own device: notes, recordings and prompts are never sent anywhere. The first time, choose models under **Models & settings**; each downloads once from Hugging Face (the AI code from jsDelivr), is stored in the browser, and then works offline.
+Press **A** (or the sparkle button in the top bar) for the AI panel, **D** to dictate a note, or use the sparkle button on a note for actions on that note. Everything runs in the browser on your own device: notes, recordings and prompts are never sent anywhere, unless you turn on the optional cloud model (below). The first time, choose models under **Models & settings**; each downloads once from Hugging Face (the AI code from jsDelivr), is stored in the browser, and then works offline.
 
 | Feature | Model | Download |
 | --- | --- | --- |
@@ -88,6 +115,11 @@ Press **A** (or the sparkle button in the top bar) for the AI panel, **D** to di
 - **Storage:** models are kept in the browser's private storage for this site. PaperDesk checks there is room before a download and says how much is free; delete models you don't use in Models & settings.
 - **Languages:** Whisper chooses between the languages you tick (English and Greek by default) for each recording, or detects any language. Writing help answers in the language of your note.
 - **Privacy:** the browser's own speech recognition is not used (in Chrome it sends audio to Google). Recordings are transcribed on the device; nothing is uploaded.
+- **Task planning** (from IzzyTasks), on any card or note's AI menu: *Generate subtasks*, *How-to guide* (a short list of actions) and *Task results* (a draft, examples or a template that does the task). On a checklist item's `…` menu: *Generate subtasks* and *Task results*. In the Kanban view: **From a goal** turns a goal into a new column of cards, and a column's menu has *Suggest more cards*.
+
+### Claude (optional cloud model)
+
+**Models & settings → Cloud model** lets the text features (writing help, checklists, charts, diagrams, task planning, questions about the desk) use Claude instead of the on-device model: tick *Use Claude for text* and paste your own Anthropic API key (from the Claude Console). Choose Claude Opus 5.5 (the default), Sonnet 5.5 or Haiku 5.5, and an effort level (*Low* is fastest). *Test the key* checks it. When it is on, the text of the note or desk for each request goes to Anthropic; speech to text and pictures stay on the device. The key is kept in this browser only: it is not synced and not in backups. The Anthropic library loads from jsDelivr the first time. Opus and Sonnet requests turn on Anthropic's server-side fallback, so a request one model declines can be answered by a suitable fallback model in the same call.
 
 
 ## One-time setup for whoever hosts PaperDesk
@@ -117,7 +149,15 @@ Push the change and the site updates in a minute or two.
 
 | Path | What it does |
 | --- | --- |
-| `web/index.html` | The app: desks, notes, links, badges, ink, views, keyboard shortcuts |
+| `web/index.html` | The page: top bar, canvas, dialogs and icons |
+| `web/boot.js` | Opens the browser database (IndexedDB), moves old data out of localStorage, then loads the scripts in order |
+| `web/app.js`, `app.css` | The app: desks, notes, links, badges, ink, views, keyboard shortcuts, saving |
+| `web/columns-core.js` | Columns, card order (fractional ranks), tags and frame layout: Even, Mosaic, packing (no browser APIs; tested in Node) |
+| `web/kanban.js`, `kanban.css` | The Kanban view, card previews, column menus, quick add, column chips on the canvas, the Task section in Quick Look, grouping in Grid and List |
+| `web/fences.js` | Frames on the canvas: layouts, auto-fit, moving notes between columns by dragging |
+| `web/tasks.js` | Checklist items with due dates, tags and subtasks; drag an item out to make a card |
+| `web/ai-tasks.js` | Task planning with AI: subtasks, how-to guides, task results, a column from a goal, more cards |
+| `web/izzy-import.js` | Imports an IzzyTasks board export into a new desk |
 | `web/freeboard_features.js` / `.css` | Rich note types, context menus, voice recording, screen clips, files & backup dialog |
 | `web/sync-core.js` | Three-way merge and the sync loop (no browser APIs; tested in Node) |
 | `web/sync-cloud.js` | Google Drive and OneDrive sign-in and storage |
@@ -127,7 +167,7 @@ Push the change and the site updates in a minute or two.
 | `web/send-connectors.js` | Direct API connectors (Microsoft Graph, Google, Todoist, Trello, Notion, …) |
 | `web/send-formats.js` | Markdown, HTML, CSV, ENEX, ICS, OPML, JSON, templates and zip (no browser APIs; tested in Node) |
 | `web/look.js`, `look.css` | Desk themes, note styles and colours, auto-fit, defaults for new notes |
-| `web/ai.js`, `ai.css` | AI on this device: the panel, model manager, note actions, dictation, charts, sketches, pictures and 3D notes |
+| `web/ai.js`, `ai.css` | AI: the panel, model manager, the optional Claude cloud model, note actions, dictation, charts, sketches, pictures and 3D notes |
 | `web/ai-render.js` | Reading model output, charts as SVG, diagram layout, sketches as ink, 3D specs, audio splitting (no browser APIs; tested in Node) |
 | `web/ai-asr-worker.js`, `ai-llm-worker.js`, `ai-image-worker.js` | Background threads for Whisper (transformers.js), the language model (WebLLM) and SD-Turbo (ONNX Runtime) |
 | `web/ai-store.js` | Model files in the browser's private file system |
@@ -149,6 +189,9 @@ Push the change and the site updates in a minute or two.
 | `A` | AI panel: create, summarize, ask about the desk, models and settings |
 | `D` | Dictate a note (speech to text on this device) |
 | `B` | Badge tray |
+| `K` | Kanban view of the desk (`K` again goes back) |
+| `G` | Show or hide frames around each column's notes |
+| `[` `]` | Move the selected notes one column left or right |
 | `N` | Add anything |
 | `Ctrl/⌘ K` | Search |
 | `Ctrl/⌘ V` | Paste onto the desk (links become web snapshots) |

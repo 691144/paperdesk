@@ -2,11 +2,14 @@
 // next launch. App files are fetched from the network first (falling back to
 // the cache when offline or slow); web fonts and the pinned AI libraries from
 // jsDelivr are cached once. AI model files are cached by the AI code itself.
-const CACHE = 'paperdesk-v12';
+const CACHE = 'paperdesk-v13';
 const LIBS = 'paperdesk-libs-v1';
 const SHELL = [
   './',
   './index.html',
+  './boot.js',
+  './app.js',
+  './app.css',
   './manifest.json',
   './freeboard_features.css',
   './freeboard_features.js',
@@ -28,6 +31,13 @@ const SHELL = [
   './ai-asr-worker.js',
   './ai-llm-worker.js',
   './ai-image-worker.js',
+  './columns-core.js',
+  './tasks.js',
+  './kanban.js',
+  './kanban.css',
+  './fences.js',
+  './izzy-import.js',
+  './ai-tasks.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',

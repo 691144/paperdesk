@@ -2004,6 +2004,7 @@
           })),
         ]
       },
+      ...(window.PaperDeskColumns ? window.PaperDeskColumns.noteMenuItems(n) : []),
       {
         label: 'Move to Desk', icon: 'move',
         sub: otherDesks.length
@@ -2014,6 +2015,7 @@
                 pushUndo();
                 owner.notes = owner.notes.filter((x) => x.id !== n.id);
                 owner.links = owner.links.filter((l) => l.src !== n.id && l.dst !== n.id);
+                window.PDColumns?.carryColumn(owner, d, n);   // keep a column with the same name there
                 d.notes.push(n);
                 S.sel = null; S.multi.clear();
                 renderAll();
@@ -2242,6 +2244,7 @@
         <button type="button" class="btn" data-bind-file>${icon('file', 's16')}${fileHandle ? `Save again to ${esc(fileHandle.name)}` : 'Save to a file…'}</button>
         <button type="button" class="btn" data-open-file>${icon('file', 's16')}Open File from Disk…</button>
         <button type="button" class="btn" data-export-md>${icon('file', 's16')}Export Markdown</button>
+        ${window.PaperDeskIzzy ? `<button type="button" class="btn" data-import-izzy>${icon('kanban', 's16')}Import IzzyTasks board…</button>` : ''}
         <button type="button" class="btn" data-send-to>${icon('send', 's16')}Send to another app…</button>
         <button type="button" class="btn" data-install-pwa>${icon('download', 's16')}Install as App (Desktop / Mobile)…</button>
       </div>
@@ -2268,6 +2271,7 @@
         await saveWorkspaceToFile();
         dl.close();
       });
+      dl.querySelector('[data-import-izzy]')?.addEventListener('click', () => { dl.close(); window.PaperDeskIzzy.pick(); });
       dl.querySelector('[data-open-file]').addEventListener('click', async () => {
         dl.close();
         await openWorkspaceFromFile();

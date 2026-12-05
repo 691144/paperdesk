@@ -6,7 +6,8 @@
   if (!A || !Core || !Cloud) return;
   const { S, $, esc, toast, openDialog, renderAll, renderTopbar, save, findNote } = A;
 
-  const ls = {
+  // Sync state (the last merged copy can be as big as the workspace) lives in IndexedDB via PDStore.
+  const ls = window.PDStore ? { get: (k) => window.PDStore.get(k), set: (k, v) => window.PDStore.set(k, v) } : {
     get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } },
     set(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage blocked */ } },
   };
