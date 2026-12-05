@@ -33,7 +33,7 @@
   function metaHtml(t, cls) {
     const s = subs(t);
     const bits = [
-      t.due ? `<span class="${cls}-due ${overdue(t) ? 'late' : ''}">${icon('clock', 's12')}${esc(dueLabel(t))}</span>` : '',
+      t.due ? `<span class="${cls}-due ${window.PaperDeskPlanning ? window.PaperDeskPlanning.urgencyOf(t) : (overdue(t) ? 'late' : '')}">${icon('clock', 's12')}${esc(dueLabel(t))}</span>` : '', window.PaperDeskPlanning?.priorityChip(t) || '',
       ...K.tagsOf(t).map((g) => `<span class="${cls}-tag">#${esc(g)}</span>`),
       s.length ? `<span class="${cls}-subn">${s.filter((x) => x.done).length}/${s.length}</span>` : '',
     ].filter(Boolean);
@@ -187,7 +187,7 @@
     showMenu(btn, [
       { lbl: t.title || 'Checklist item' },
       { label: t.due ? `Due ${dueLabel(t)}…` : 'Due date…', icon: 'clock', action: () => dueDialog(t) },
-      { label: K.tagsOf(t).length ? `Tags: ${t.tags.map((g) => '#' + g).join(' ')}…` : 'Tags…', icon: 'tag', action: () => tagsDialog(t) },
+      { label: K.tagsOf(t).length ? `Tags: ${t.tags.map((g) => '#' + g).join(' ')}…` : 'Tags…', icon: 'tag', action: () => tagsDialog(t) }, ...(window.PaperDeskPlanning ? window.PaperDeskPlanning.menuItems(t) : []),
       { label: 'Add subtask', icon: 'plus', action: () => addSub(n, i) },
       { label: 'Make it a card', icon: 'kanban', action: () => makeCard(n, i) },
       ...(window.PaperDeskAITasks ? window.PaperDeskAITasks.itemMenuItems(n, i) : []),

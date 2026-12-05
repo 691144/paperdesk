@@ -99,6 +99,16 @@ In IzzyTasks, export a board (it saves a `.json` file). In PaperDesk open **File
 - a task with subtasks becomes a checklist; deeper levels of subtasks become the items' subtasks;
 - picture and document attachments become picture and file cards next to the task, linked to it.
 
+## Priority, repeats and due dates
+
+Notes and checklist items can have a **priority** (High, Medium, Low), a **due date** and a **repeat**. Use the right-click menu or an item's ⋯ menu:
+
+- **Move to tomorrow** sets the due date to tomorrow.
+- **Priority** shows a small chip on the card or item.
+- **Repeat…** takes `daily`, `weekly`, `monthly`, or a number of days (`3` means every 3 days). Clear it to stop. When a recurring note or item is ticked, it opens again on its next date. It is the same item, not a copy. Monthly keeps the day, and shortens it in short months (Jan 31 → Feb 28).
+
+Due dates are coloured by urgency: **late** in red, **today**, and **soon** (tomorrow or the day after) in amber.
+
 ## Look: desk themes, note styles and colours
 
 The palette button in the top bar (or a note's colour button, or right-click → *Colour and Style*) opens **Look**:

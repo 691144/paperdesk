@@ -49,7 +49,7 @@
     const t = todayIso();
     const d = new Date(n.due + 'T12:00:00');
     const label = (n.due === t ? 'Today' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) + (n.dueTime ? ' ' + n.dueTime : '');
-    return { label, overdue: !n.done && n.due < t, today: n.due === t };
+    return { label, overdue: !n.done && n.due < t, today: n.due === t, soon: window.PDPlanCore?.urgency(n.due, n.done) === 'soon' };
   }
   const listeners = { columnChanged: [] };
 
@@ -172,7 +172,7 @@
     const nc = noteHex(n);
     const showCol = pref.groupBy === 'tag' && K.colOf(board, n);
     const foot = [
-      due ? `<span class="kb-chip due ${due.overdue ? 'late' : due.today ? 'today' : ''}">${icon('clock', 's12')}${esc(due.label)}</span>` : '',
+      due ? `<span class="kb-chip due ${due.overdue ? 'late' : due.today ? 'today' : due.soon ? 'soon' : ''}">${icon('clock', 's12')}${esc(due.label)}</span>` : '', window.PaperDeskPlanning?.priorityChip(n) || '',
       showCol ? `<span class="kb-chip" style="--kc:${colHex(board.columns[n.col].color)}"><i class="kb-dot"></i>${esc(board.columns[n.col].title)}</span>` : '',
       ...chips.map((c) => chipHtml(c)),
       ...tags(n).filter((x) => !group?.tag || x.toLowerCase() !== group.tag.toLowerCase()).map((x) => `<span class="kb-chip tag">#${esc(x)}</span>`),
@@ -553,7 +553,7 @@
       { label: 'Column', icon: 'kanban', sub: [{ head: 'Move to column', icon: 'kanban' }, ...columnItems(n, board)] },
       { label: n.done ? 'Mark Not Done' : 'Mark Done', icon: 'check', checked: !!n.done, action: () => { pushUndo(); n.done = !n.done; renderAll({ preview: false }); } },
       { label: n.due ? `Due ${dueInfo(n).label}…` : 'Due Date…', icon: 'clock', action: () => dueDialog(n) },
-      { label: tags(n).length ? `Tags: ${tags(n).map((t) => '#' + t).join(' ')}…` : 'Tags…', icon: 'tag', action: () => tagsDialog(n) },
+      { label: tags(n).length ? `Tags: ${tags(n).map((t) => '#' + t).join(' ')}…` : 'Tags…', icon: 'tag', action: () => tagsDialog(n) }, ...(window.PaperDeskPlanning ? window.PaperDeskPlanning.menuItems(n) : []),
     ];
   }
 
