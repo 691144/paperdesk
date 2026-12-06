@@ -13,6 +13,33 @@
    losing changes without a word. */
 (function () {
   'use strict';
+  /* The small window sync opens to sign in again (sync-cloud.js signInWindow) comes back to this address with the
+     provider's answer. It passes the answer to the app window through this site's own storage and closes,
+     without starting a second copy of the app. If the provider needs the person (pick an account, approve again),
+     the window shows its sign-in once instead. */
+  try {
+    const want = JSON.parse(localStorage.getItem('pd.auth.window') || 'null');
+    const q = new URLSearchParams(location.hash.slice(1));
+    if (want && q.get('state') && q.get('state') === want.state) {
+      const err = q.get('error');
+      if (err && !want.shown && /^(interaction_required|login_required|consent_required|account_selection_required)$/.test(err)
+        && /^https:\/\/(accounts\.google\.com|login\.microsoftonline\.com)\//.test(want.next || '')) {
+        localStorage.setItem('pd.auth.window', JSON.stringify({ ...want, shown: true }));
+        location.replace(want.next);
+        return;
+      }
+      localStorage.setItem('pd.auth.windowResult', JSON.stringify({ state: want.state, hash: location.hash.slice(1), at: Date.now() }));
+      history.replaceState(null, '', location.pathname + location.search);   // the token leaves the address bar
+      document.title = 'PaperDesk';
+      document.body.textContent = '';
+      const msg = document.createElement('p');
+      msg.textContent = err ? 'Sign-in did not finish. You can close this window.' : 'Signed in. You can close this window.';
+      msg.style.cssText = 'font: 16px system-ui, sans-serif; margin: 48px 24px; text-align: center';
+      document.body.appendChild(msg);
+      window.close();
+      return;
+    }
+  } catch { /* storage blocked: start the app as usual */ }
   const DB_NAME = 'paperdesk';
   const STORE = 'kv';
   // Keys that move from localStorage to IndexedDB (big or important ones).

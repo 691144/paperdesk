@@ -12,6 +12,7 @@
   const CFG = window.PAPERDESK_CONFIG || {};
   const FILE = 'paperdesk-sync.json';
   const PENDING = 'pd.auth.pending';
+  const WINDOW = 'pd.auth.window', WINDOW_RESULT = 'pd.auth.windowResult';   // read by boot.js in the sign-in window
   const FORMAT = C.FORMAT || 1;            // sync file format this version reads and writes
   const SIMPLE_MAX = 4 * 1024 * 1024;      // bigger uploads go in parts (Google refuses simple uploads over 5 MB)
 
@@ -409,6 +410,46 @@
     location.assign(url);
   }
 
+  /* Signing in again without leaving the page. Google gives a web app no lasting sign-in, so renewing means
+     visiting Google; done in the page it reloads the app. Instead a small window goes there (at once, signed in,
+     when Google can), comes back to this address and hands the answer over through this site's own storage
+     (boot.js does that and closes the window), and the token is checked and kept here. Browsers open windows
+     only from a click, so this must start in one: the window is opened before anything is awaited. */
+  let windowRun = 0;
+  /** Resolves { ok } / { ok: false, error } once the window answers, { ok: false, blocked } when no window could
+      open, { ok: false, timeout } when none answered (closed, or an installed iPhone app, whose storage the
+      browser's window does not share). */
+  async function signInWindow(type, { scopes = [], timeoutMs = 180000 } = {}) {
+    const p = providers[type];
+    const w = window.open('', 'pd-signin', 'popup,width=500,height=660');
+    if (!w) return { ok: false, blocked: true };
+    const run = ++windowRun;
+    let url, pending;
+    try { ({ url, pending } = await p.authUrl(true, scopes)); } catch (e) { try { w.close(); } catch { /* gone */ } return { ok: false, error: e.message }; }
+    // If the provider needs the person (pick an account, approve again), the window shows its sign-in instead.
+    const next = url.replace(/([?&]prompt=)none\b/, '$1select_account');
+    ls.set(WINDOW_RESULT, null);
+    ls.set(WINDOW, { state: pending.state, provider: type, next, at: Date.now() });
+    try { w.location.href = url; } catch { ls.set(WINDOW, null); return { ok: false, blocked: true }; }
+    const answer = await new Promise((resolve) => {
+      const done = (r) => { clearInterval(poll); clearTimeout(timer); removeEventListener('storage', onStorage); resolve(r); };
+      const check = () => {
+        if (run !== windowRun) { done(null); return; }   // a newer window took over
+        const r = ls.get(WINDOW_RESULT);
+        if (r && r.state === pending.state) { ls.set(WINDOW_RESULT, null); done(r); }
+      };
+      const onStorage = (e) => { if (e.key === WINDOW_RESULT) check(); };
+      addEventListener('storage', onStorage);
+      const poll = setInterval(check, 400);
+      const timer = setTimeout(() => done(null), timeoutMs);
+    });
+    if (run === windowRun) ls.set(WINDOW, null);
+    if (!answer) return { ok: false, timeout: true };
+    const params = new URLSearchParams(answer.hash);
+    if (params.get('error')) return { ok: false, error: params.get('error_description') || params.get('error') };
+    try { await p.complete(params, pending); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
+  }
+
   /** Finishes a sign-in when the page loads with the provider's answer in the URL. */
   async function handleRedirect() {
     const pending = ls.get(PENDING);
@@ -434,7 +475,7 @@
   }
 
   window.PDCloud = {
-    providers, startSignIn, handleRedirect, redirectUri, clientId, setClientId: (type, v) => ls.set('pd.clientId.' + type, v ? String(v).trim() : null), NetError,
+    providers, startSignIn, signInWindow, handleRedirect, redirectUri, clientId, setClientId: (type, v) => ls.set('pd.clientId.' + type, v ? String(v).trim() : null), NetError,
     request,   // fetch with a time limit, retries and Retry-After, for other code that talks to the cloud
     // for tests
     _test: { timing, request, retryAfterMs, parsePayload, payload, SIMPLE_MAX },

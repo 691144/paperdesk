@@ -4,7 +4,7 @@
 // libraries in vendor/ (each in a folder named with its exact version, so a file
 // never changes) are cached the first time a feature uses them, in a cache of
 // their own that survives app updates. AI model files are cached by the AI code.
-const CACHE = 'paperdesk-v41';
+const CACHE = 'paperdesk-v42';
 const LIBS = 'paperdesk-libs-v2';   // v1 held the same libraries from jsDelivr
 const VENDOR = new URL('./vendor/', location).href;
 const SHARE = 'paperdesk-share';

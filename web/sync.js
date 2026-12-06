@@ -15,8 +15,8 @@
   const ENGINE_KEYS = ['base', 'seen', 'uploaded', 'pending', 'account', 'orphans', 'sweptAt', 'baseAt'];
   const st = {
     type: ls.get('pd.sync.provider'), status: 'off', error: '', last: ls.get('pd.sync.last') || 0, engine: null, timer: 0,
-    typingAt: 0, activeAt: Date.now(), pointerDown: false, backoff: 0, retryAt: 0, applying: false, dialog: null,
-    leader: false, ready: false, baseAtLoad: null, blobWarned: 0,
+    typingAt: 0, backoff: 0, retryAt: 0, applying: false, dialog: null,
+    leader: false, ready: false, baseAtLoad: null, blobWarned: 0, renewing: false, renewShown: false,
   };
 
   const kvFor = (type) => { const pre = `pd.sync.${type}.`; return { get: (k) => ls.get(pre + k), set: (k, v) => ls.set(pre + k, v) }; };
@@ -150,26 +150,59 @@
   }
 
   /* ---------- renewing a Google sign-in ---------- */
-  /* Google sign-ins in a browser last an hour and can only be renewed by visiting Google, which reloads the
-     page. (Microsoft renews in the background with its refresh token.) So the renewal waits for a moment when
-     nothing is lost: the app is in the background, or has been left alone for a while with nothing open,
-     nothing being typed or recorded. It starts a few minutes before the sign-in runs out, so sync rarely stops. */
-  const RENEW_AHEAD = 5 * 60000, IDLE_MS = 2 * 60000;
-  function busy() {
-    if (S.editingId || Date.now() - st.typingAt < 30000 || st.pointerDown) return true;
-    if (document.querySelector('dialog[open]')) return true;
-    return S.boards.some((b) => (b.notes || []).some((n) => n.recording));
+  /* Google sign-ins in a browser last an hour and can only be renewed by visiting Google. (Microsoft renews in the
+     background with its refresh token.) While the app is in use it never reloads for that: a few minutes before
+     the hour is up the sync button turns into "Renew sign-in", and one click renews in a small window that closes
+     by itself (Cloud.signInWindow). Only when the app starts, with nothing open yet, does an expired sign-in renew
+     by going to Google in the page itself. */
+  const RENEW_AHEAD = 5 * 60000;
+  /** True when the Google sign-in runs out within a few minutes (or has) and a click should renew it. */
+  function renewDue() {
+    const p = provider();
+    return !!(p && st.type === 'google' && p.connected && st.leader && st.status !== 'off' && p.expiresAt - Date.now() < RENEW_AHEAD);
   }
   async function maybeRenew(reason) {
     const p = provider();
-    if (!p || st.type !== 'google' || !p.connected || !st.leader || !navigator.onLine) return;
-    if (st.status !== 'needsAuth' && p.expiresAt - Date.now() > RENEW_AHEAD) return;
-    if (Date.now() - (ls.get('pd.auth.silentAt') || 0) < 10 * 60000) return;
-    if (reason === 'startup') { if (/[?&](share|action|create)=/.test(location.search)) return; }   // let the launch action finish first
-    else if (busy() || (document.visibilityState === 'visible' && Date.now() - st.activeAt < IDLE_MS)) return;
-    ls.set('pd.auth.silentAt', Date.now());
-    await goToSignIn(st.type, true);
+    if (!p || st.type !== 'google' || !p.connected || !st.leader) return;
+    if (st.status !== 'needsAuth' && p.expiresAt - Date.now() > RENEW_AHEAD) { st.renewShown = false; return; }
+    if (reason === 'startup') {
+      if (!navigator.onLine || /[?&](share|action|create)=/.test(location.search)) return;   // let the launch action finish first
+      if (Date.now() - (ls.get('pd.auth.silentAt') || 0) < 10 * 60000) return;
+      ls.set('pd.auth.silentAt', Date.now());
+      await goToSignIn(st.type, true);
+      return;
+    }
+    renderTopbar(); paintButton(); renderDialog();
+    if (!st.renewShown && document.visibilityState === 'visible') {
+      st.renewShown = true;
+      toast(`${NAMES[st.type]} sign-in ${p.expiresAt > Date.now() ? 'ends in a few minutes' : 'has ended'}. Click “Renew sign-in” at the top to keep syncing.`);
+    }
   }
+  /** Signs in again in a small window (from a click). If no window can open, or none answers, the Sync dialog
+      offers to sign in in the page instead. */
+  async function renew() {
+    const type = st.type; if (!type || st.renewing) return;
+    st.renewing = true; paintButton();
+    let r;
+    try { r = await Cloud.signInWindow(type); } finally { st.renewing = false; }
+    if (r.ok) {
+      ls.set('pd.auth.silentAt', null); st.renewShown = false;
+      toast(`Signed in to ${NAMES[type]} again`, true);
+      setStatus('idle'); run('manual');
+      return;
+    }
+    paintButton();
+    if (r.blocked || r.timeout) {
+      toast(r.blocked ? 'The browser blocked the sign-in window. Sign in from the Sync dialog instead.' : 'The sign-in window did not answer. You can sign in from the Sync dialog instead.');
+      openSyncDialog();
+    } else { setStatus('needsAuth', r.error); toast(`${NAMES[type]} sign-in didn't finish: ${r.error}`); }
+  }
+  // The sync button renews at once when the sign-in is running out (a click, so the window may open).
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest?.('#sync-btn') || !(renewDue() || (st.status === 'needsAuth' && connected()))) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    renew();
+  }, true);
   async function goToSignIn(type, silent = false) {
     if (S.editingId) A.commitEdit();
     save();
@@ -178,16 +211,10 @@
   }
 
   A.onSaved = () => { if (!st.applying) schedule(2000); };
-  const active = () => { st.activeAt = Date.now(); };
-  document.addEventListener('input', () => { st.typingAt = Date.now(); active(); }, true);
-  document.addEventListener('keydown', () => { st.typingAt = Date.now(); active(); }, true);
-  document.addEventListener('pointerdown', () => { st.pointerDown = true; active(); }, true);
-  document.addEventListener('pointerup', () => { st.pointerDown = false; }, true);
-  document.addEventListener('pointercancel', () => { st.pointerDown = false; }, true);
-  document.addEventListener('wheel', active, { capture: true, passive: true });
+  document.addEventListener('input', () => { st.typingAt = Date.now(); }, true);
+  document.addEventListener('keydown', () => { st.typingAt = Date.now(); }, true);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') setTimeout(() => run('resume'), 300);
-    else maybeRenew('hidden');
+    if (document.visibilityState === 'visible') setTimeout(() => { run('resume'); maybeRenew('resume'); }, 300);
   });
   window.addEventListener('online', () => run('online'));
   setInterval(() => {
@@ -222,17 +249,20 @@
   function label() {
     if (!st.type) return 'This device';
     if (!connected()) return 'Not connected';
+    if (st.renewing) return 'Signing in…';
+    if (st.status !== 'needsAuth' && st.status !== 'syncing' && renewDue()) return 'Renew sign-in';
     return { syncing: 'Syncing…', offline: 'Offline', needsAuth: 'Reconnect', error: 'Sync issue', paused: 'Sync paused', otherTab: 'Other window syncs', stale: 'Reload to sync' }[st.status] || 'Synced';
   }
   function paintButton() {
     const b = $('#sync-btn'); if (!b) return;
-    b.dataset.state = !st.type ? 'local' : !connected() ? 'off' : st.status;
+    b.dataset.state = !st.type ? 'local' : !connected() ? 'off' : st.status !== 'needsAuth' && st.status !== 'syncing' && renewDue() ? 'renew' : st.status;
     b.title = !st.type ? 'Saved on this device only' : !connected() ? `Connect ${NAMES[st.type]} to sync` : st.error || (st.last ? `Last synced ${A.timeAgo ? A.timeAgo(st.last) : ''}` : 'Sync');
   }
   const css = document.createElement('style');
   css.textContent = `
     #sync-btn[data-state="local"] svg, #sync-btn[data-state="off"] svg, #sync-btn[data-state="otherTab"] svg { color: var(--ink-3); }
     #sync-btn[data-state="syncing"] svg { color: var(--accent); animation: pd-pulse 1s ease-in-out infinite; }
+    #sync-btn[data-state="renew"] svg { color: var(--accent); }
     #sync-btn[data-state="error"] svg, #sync-btn[data-state="needsAuth"] svg, #sync-btn[data-state="offline"] svg, #sync-btn[data-state="paused"] svg, #sync-btn[data-state="stale"] svg { color: var(--danger); }
     .pd-sync-snaps { margin-top: 12px; display: grid; gap: 6px; }
     .pd-sync-snap { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
@@ -263,14 +293,15 @@
       paused: `<b>Sync paused.</b> ${esc(st.error)} Nothing on this device was changed. Allow it only if you meant to remove those notes.`,
       otherTab: 'PaperDesk is also open in another window or tab, and only one of them syncs. This one takes over when the other is closed.',
       stale: '<b>PaperDesk synced in another window while this one was open</b>, so the desks here may be out of date. Reload this window before syncing from it.',
-    }[st.status] || `Up to date. ${when}`;
+    }[st.status] || (renewDue() ? `The ${name} sign-in ends in a few minutes: renew it to keep syncing. ${when}` : `Up to date. ${when}`);
     const bad = ['offline', 'needsAuth', 'error', 'paused', 'stale'].includes(st.status);
     const action = {
-      needsAuth: `<button type="button" class="btn primary" data-act="reconnect">Sign in again</button>`,
+      needsAuth: `<button type="button" class="btn primary" data-act="reconnect">Sign in again</button><button type="button" class="btn" data-act="reconnect-page" title="For when the sign-in window does not open or does not come back">Sign in on this page</button>`,
       paused: `<button type="button" class="btn primary" data-act="allow-deletes">Allow these deletions</button>`,
       otherTab: '',
       stale: `<button type="button" class="btn primary" data-act="reload">Reload</button>`,
-    }[st.status] ?? `<button type="button" class="btn primary" data-act="sync" ${st.status === 'syncing' ? 'disabled' : ''}>Sync now</button>`;
+    }[st.status] ?? (renewDue() && st.status !== 'syncing' ? `<button type="button" class="btn primary" data-act="reconnect">Renew sign-in</button><button type="button" class="btn" data-act="reconnect-page" title="For when the sign-in window does not open or does not come back">Sign in on this page</button>`
+      : `<button type="button" class="btn primary" data-act="sync" ${st.status === 'syncing' ? 'disabled' : ''}>Sync now</button>`);
     return `<div class="pd-sync-status${bad ? ' bad' : ''}">Connected to <b>${name}</b>${who}.<br/>${line}
       <div class="pd-sync-row">
         ${action}
@@ -324,7 +355,8 @@
       dl.addEventListener('click', async (e) => {
         const b = e.target.closest('[data-act]'); if (!b) return;
         const act = b.dataset.act;
-        if (act === 'connect' || act === 'reconnect') { if (!provider()?.configured) return; await goToSignIn(st.type); }
+        if (act === 'connect' || act === 'reconnect-page') { if (!provider()?.configured) return; await goToSignIn(st.type); }
+        else if (act === 'reconnect') { if (provider()?.configured) renew(); }
         else if (act === 'sync') run('manual');
         else if (act === 'allow-deletes') run('manual', { allowDeletes: true });
         else if (act === 'reload') { await A.flushSave(); location.reload(); }

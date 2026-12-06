@@ -65,12 +65,15 @@ async function connect() {
 }
 const ws = new WebSocket(await connect().catch(async (e) => { await closeBrowser(); console.error(e.message); process.exit(1); }));
 await new Promise((r) => ws.addEventListener('open', r, { once: true }));
-let seq = 0; const waiting = new Map(); const events = []; const consoleErrors = [];
+let seq = 0; const waiting = new Map(); const events = []; const consoleErrors = []; const hooks = new Map();
+/** Runs fn(params) for every protocol event of this kind; returns a function that stops it. */
+const on = (method, fn) => { if (!hooks.has(method)) hooks.set(method, new Set()); hooks.get(method).add(fn); return () => hooks.get(method).delete(fn); };
 ws.addEventListener('message', (m) => {
   const msg = JSON.parse(m.data);
   if (msg.id && waiting.has(msg.id)) { const { res, rej } = waiting.get(msg.id); waiting.delete(msg.id); msg.error ? rej(new Error(msg.error.message)) : res(msg.result); return; }
   if (!msg.method) return;
   events.push(msg.method);
+  for (const fn of hooks.get(msg.method) || []) { try { fn(msg.params); } catch (e) { console.error(e); } }
   if (msg.method === 'Runtime.exceptionThrown') consoleErrors.push(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text);
   if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') consoleErrors.push(msg.params.args.map((a) => a.value ?? a.description).join(' '));
 });
@@ -237,6 +240,71 @@ const CHECKS = {
     await mouse('mouseReleased', ...to); await sleep(600);
     const landed = await evaluate(`return document.querySelector('#structured .kb-card[data-card="${id}"]')?.closest('.kb-col')?.dataset.col ?? null;`);
     check('desktop: a card dragged with the mouse lands in the column it was dropped on', landed === 'col_doing', `now in ${landed ?? 'nowhere'}`);
+  },
+
+  /* Renewing a Google sign-in in a small window, without reloading the app (sync.js renew, sync-cloud.js
+     signInWindow, boot.js). Google is played by this page: its answers come back to the app's own address, and
+     its sign-in page is answered locally, so no account and no network are needed. */
+  async signin() {
+    await fresh({ w: 1280, h: 800 });
+    const app = await evaluate(`return window.__marker = Math.random();`);
+    await evaluate(`
+      localStorage.setItem('pd.auth.google', JSON.stringify({ access: 'old-token', exp: Date.now() + 60000, scopes: ['https://www.googleapis.com/auth/drive.appdata'], hint: 'test@example.com' }));
+      const st = window.PaperDeskSync.state; st.type = 'google'; st.leader = true; st.status = 'idle';
+      const G = window.PDCloud.providers.google;
+      G.authUrl = async () => { const state = 'st_' + Math.random().toString(36).slice(2); window.__state = state;
+        return { url: location.origin + '/?signin#access_token=new-token&token_type=Bearer&expires_in=3599&scope=' + encodeURIComponent('https://www.googleapis.com/auth/drive.appdata') + '&state=' + state + '&prompt=none', pending: { state } }; };
+      const real = window.fetch;
+      window.fetch = (url, init) => String(url).startsWith('https://www.googleapis.com/drive/v3/about') ? Promise.resolve(new Response(JSON.stringify({ user: { emailAddress: 'test@example.com' } }), { headers: { 'content-type': 'application/json' } })) : real(url, init);
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((r) => setTimeout(r, 500));`);
+    const before = await evaluate(`return { label: window.PaperDeskSync.label(), state: document.querySelector('#sync-btn').dataset.state };`);
+    check('a sign-in about to run out turns the sync button into "Renew sign-in"', before.label === 'Renew sign-in' && before.state === 'renew', JSON.stringify(before));
+
+    // watch the window the click opens
+    const opened = [], closed = [];
+    const offA = on('Target.targetCreated', (p) => { if (p.targetInfo.type === 'page' && p.targetInfo.openerId) opened.push(p.targetInfo.targetId); });
+    const offB = on('Target.targetDestroyed', (p) => { if (opened.includes(p.targetId)) closed.push(p.targetId); });
+    await send('Target.setDiscoverTargets', { discover: true });
+    await sleep(300); opened.length = 0;   // turning discovery on also lists the pages already open
+    const btn = await center('#sync-btn');
+    const click = async ([x, y]) => { for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 }); };
+    await click(btn);
+    let after = null;
+    for (let i = 0; i < 50; i++) {
+      await sleep(200);
+      after = await evaluate(`const t = JSON.parse(localStorage.getItem('pd.auth.google') || '{}'); return { token: t.access, left: Math.round((t.exp - Date.now()) / 60000), label: window.PaperDeskSync.label(), toast: document.querySelector('#toast-msg')?.textContent, marker: window.__marker, result: localStorage.getItem('pd.auth.windowResult'), want: localStorage.getItem('pd.auth.window') };`);
+      if (after.token === 'new-token' && closed.length) break;
+    }
+    offA(); offB();
+    check('one click opens a sign-in window', opened.length === 1, `${opened.length} opened`);
+    check('the window hands the new sign-in to the app and closes by itself', after.token === 'new-token' && after.left >= 55 && closed.length === 1, `token ${after.token}, ${after.left} min left, ${closed.length} closed`);
+    check('the app was not reloaded', after.marker === app);
+    check('nothing is left in storage, and the button says synced again', !after.result && !after.want && after.label !== 'Renew sign-in', JSON.stringify({ label: after.label, toast: after.toast }));
+
+    // When Google needs the person, the window shows Google's sign-in (once); a second "needs you" ends it.
+    await send('Fetch.enable', { patterns: [{ urlPattern: 'https://accounts.google.com/*' }] });
+    const google = [];
+    const offF = on('Fetch.requestPaused', (p) => { if (p.resourceType === 'Document') google.push(p.request.url); send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'text/html' }], body: Buffer.from('<title>Google (stand-in)</title><p>Choose an account</p>').toString('base64') }).catch(() => {}); });
+    const next = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&prompt=select_account&state=S1';
+    await evaluate(`localStorage.setItem('pd.auth.window', JSON.stringify({ state: 'S1', provider: 'google', next: ${JSON.stringify(next)}, at: Date.now() })); localStorage.removeItem('pd.auth.windowResult');`);
+    await load(new URL('?w=1#error=interaction_required&state=S1', BASE).href);
+    await sleep(800);
+    const shown = await evaluate(`return location.href;`).catch((e) => 'error ' + e.message);
+    check('Google needing the person: the window goes on to Google\u2019s own sign-in', shown.startsWith('https://accounts.google.com/') && google.length === 1, `${shown.slice(0, 60)}… (${google.length} Google page loads)`);
+    await load(new URL('?w=2#error=interaction_required&state=S1', BASE).href);
+    await sleep(500);
+    const ended = await evaluate(`return { text: document.body.innerText.trim(), app: !!window.PaperDeskApp, result: JSON.parse(localStorage.getItem('pd.auth.windowResult') || 'null'), hash: location.hash };`);
+    check('a second "needs you" ends in the window (Google is not shown twice), with the error handed over', /did not finish/.test(ended.text) && !ended.app && google.length === 1 && /error=interaction_required/.test(ended.result?.hash || '') && !ended.hash, ended.text.slice(0, 60));
+    offF(); await send('Fetch.disable');
+
+    // An answer for some other sign-in (a different state) is not taken: the app starts as usual.
+    await evaluate(`localStorage.setItem('pd.auth.window', JSON.stringify({ state: 'S2', provider: 'google', next: '', at: Date.now() })); localStorage.removeItem('pd.auth.windowResult');`);
+    await load(new URL('?w=3#access_token=stolen&state=OTHER', BASE).href);
+    const other = await evaluate(`for (let i = 0; i < 50 && !window.PaperDeskApp; i++) await new Promise((r) => setTimeout(r, 100)); return { app: !!window.PaperDeskApp, result: localStorage.getItem('pd.auth.windowResult') };`);
+    check('an answer with a state it did not ask for is ignored (the app starts as usual)', other.app && !other.result);
+    await evaluate(`localStorage.removeItem('pd.auth.window'); localStorage.removeItem('pd.auth.google');`);
+    check('no errors in the page during the sign-in checks', !consoleErrors.length, consoleErrors.slice(0, 3).join(' | '));
   },
 };
 
