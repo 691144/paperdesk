@@ -382,27 +382,24 @@
       if (res.status === 404) throw new Error(`The provider answered "not found" (404). Check the address and the model name ("${cloud.oaModel}").`);
       throw new Error(`Provider error ${res.status}: ${String(msg).slice(0, 200)}`);
     }
-    const reader = res.body.getReader(), dec = new TextDecoder(), sse = R.sseParser();
-    let out = '', finish = null;
-    const take = (events) => {
-      for (const ev of events) {
-        const c = R.openaiChunk(ev.data);
-        if (c.error) throw new Error(`The provider stopped with an error: ${c.error}`);
-        if (c.text) { out += c.text; onText?.(out); }
-        if (c.finish) finish = c.finish;
-      }
-    };
-    try {
-      for (;;) { const { done, value } = await reader.read(); if (done) break; take(sse.push(dec.decode(value, { stream: true }))); }
-      take(sse.push(dec.decode())); take(sse.end());   // the last line may have no newline after it
-    } catch (e) { if (signal?.aborted || isAbort(e)) throw stopped(); throw e; }
-    out = finishAnswer(out, finish === 'length', schema);
-    if (schema) { try { return JSON.stringify(R.dropNulls(JSON.parse(out))); } catch { /* not complete JSON: hand it back as is */ } }
-    return out;
+    // strict mode made the model write null for optional fields: they are dropped again
+    return cloudAnswer(R.openaiEvents(res.body), { schema, onText, signal, who: 'The provider', nulls: true });
   }
   function cloudChat(messages, o = {}) {
     if (o.signal && o.signal === st.ctl?.signal) noteSent(messages);
     return cloud.provider === 'openai' ? openaiChat(messages, o) : claudeChat(messages, o);
+  }
+  /** How every cloud answer is read, from Claude and OpenAI-compatible servers alike: R.readAnswer gathers
+      the provider's events and shows the text as it grows; Stop, the length limit, refusals and errors are
+      handled here once. `fail` turns a provider's own error into a message for people. */
+  async function cloudAnswer(events, { schema, onText, signal, who, nulls = false, fail = (e) => e }) {
+    let a;
+    try { a = await R.readAnswer(events, onText); }
+    catch (e) { if (signal?.aborted || isAbort(e)) throw stopped(); throw fail(e); }
+    if (a.stop === 'refusal') throw new Error(`${who} declined this request.`);
+    const out = finishAnswer(a.text, a.stop === 'length', schema);
+    if (schema && nulls) { try { return JSON.stringify(R.dropNulls(JSON.parse(out))); } catch { /* not complete JSON: hand it back as is */ } }
+    return out;
   }
   async function claudeChat(messages, { schema = null, maxTokens = 700, onText, signal } = {}) {
     const { client, Anthropic } = await claude();
@@ -418,25 +415,18 @@
       // (Opus and Sonnet; Haiku has no server-side fallback).
       ...(/haiku/.test(cloud.model) ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
     };
-    let out = '', msg;
-    try {
-      // The signal ends the request at once when Stop is pressed, even while Claude is still thinking.
-      const stream = client.beta.messages.stream(params, { signal });
-      stream.on('text', (delta) => { out += delta; onText?.(out); });
-      msg = await stream.finalMessage();
-    } catch (e) {
-      if (signal?.aborted || e instanceof Anthropic.APIUserAbortError) throw stopped();
-      if (e instanceof Anthropic.AuthenticationError) throw new Error('Claude rejected the API key. Check it in AI settings → Cloud model.');
-      if (e instanceof Anthropic.PermissionDeniedError) throw new Error('This API key is not allowed to use ' + cloud.model + '.');
-      if (e instanceof Anthropic.RateLimitError) throw new Error('Claude is rate limiting this key. Wait a moment and try again.');
-      if (e instanceof Anthropic.BadRequestError) throw new Error('Claude could not take this request: ' + e.message);
-      if (e instanceof Anthropic.APIConnectionError) throw new Error('Could not reach Claude. Check your connection.');
-      if (e instanceof Anthropic.APIError) throw new Error(e.status === 529 ? 'Claude is overloaded right now. Try again in a moment.' : `Claude error ${e.status ?? ''}: ${e.message}`);
-      throw e;
-    }
-    if (msg.stop_reason === 'refusal') throw new Error('Claude declined this request.');
-    if (!out) out = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-    return finishAnswer(out, msg.stop_reason === 'max_tokens' || msg.stop_reason === 'model_context_window_exceeded', schema);
+    const fail = (e) => {
+      if (e instanceof Anthropic.APIUserAbortError) return stopped();
+      if (e instanceof Anthropic.AuthenticationError) return new Error('Claude rejected the API key. Check it in AI settings → Cloud model.');
+      if (e instanceof Anthropic.PermissionDeniedError) return new Error('This API key is not allowed to use ' + cloud.model + '.');
+      if (e instanceof Anthropic.RateLimitError) return new Error('Claude is rate limiting this key. Wait a moment and try again.');
+      if (e instanceof Anthropic.BadRequestError) return new Error('Claude could not take this request: ' + e.message);
+      if (e instanceof Anthropic.APIConnectionError) return new Error('Could not reach Claude. Check your connection.');
+      if (e instanceof Anthropic.APIError) return new Error(e.status === 529 ? 'Claude is overloaded right now. Try again in a moment.' : `Claude error ${e.status ?? ''}: ${e.message}`);
+      return e;
+    };
+    // The signal ends the request at once when Stop is pressed, even while Claude is still thinking.
+    return cloudAnswer(R.claudeEvents(client.beta.messages.stream(params, { signal })), { schema, onText, signal, who: 'Claude', fail });
   }
 
   /* ------------------------------------------------------------ chat */

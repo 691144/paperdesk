@@ -1,4 +1,4 @@
-/* PaperDesk AI helpers, part "cloud": cloud models: strict JSON schemas and the streaming (SSE) parser.
+/* PaperDesk AI helpers, part "cloud": cloud models: strict JSON schemas, and reading their streamed answers.
    No browser APIs (tested in Node). ai-render.js joins the parts into PDAIRender. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -77,5 +77,49 @@
     return { text: (ch.delta && ch.delta.content) || '', finish: ch.finish_reason || null };
   }
 
-  return { strictSchema, openaiStrict, nullable, dropNulls, sseParser, openaiChunk };
+
+  /* Every provider's stream becomes the same events: { text } pieces, then one { stop }: 'end', 'length'
+     (cut off at the token limit) or 'refusal', with the whole answer in `full` when the provider gives it.
+     readAnswer is the one loop that reads them, for Claude and OpenAI-compatible servers alike. */
+  const OPENAI_STOP = { length: 'length', content_filter: 'refusal' };
+  /** An OpenAI-compatible /chat/completions stream (the response body) as answer events. */
+  async function* openaiEvents(body) {
+    const reader = body.getReader(), dec = new TextDecoder(), sse = sseParser();
+    let stop = 'end', finished = false;
+    const take = function* (events) {
+      for (const ev of events) {
+        const c = openaiChunk(ev.data);
+        if (c.error) throw new Error(`The provider stopped with an error: ${c.error}`);
+        if (c.text) yield { text: c.text };
+        if (c.finish) stop = OPENAI_STOP[c.finish] || 'end';
+      }
+    };
+    try {
+      for (;;) { const { done, value } = await reader.read(); if (done) break; yield* take(sse.push(dec.decode(value, { stream: true }))); }
+      yield* take(sse.push(dec.decode())); yield* take(sse.end());   // the last line may have no newline after it
+      finished = true;
+    } finally {
+      if (!finished) reader.cancel().catch(() => {});   // read no further once the answer is given up
+    }
+    yield { stop };
+  }
+  const CLAUDE_STOP = { max_tokens: 'length', model_context_window_exceeded: 'length', refusal: 'refusal' };
+  /** A stream from the official Anthropic SDK (messages.stream) as answer events: its text deltas, then how
+      the final message ended. */
+  async function* claudeEvents(stream) {
+    for await (const ev of stream) if (ev.type === 'content_block_delta' && ev.delta && ev.delta.type === 'text_delta') yield { text: ev.delta.text };
+    const msg = await stream.finalMessage();
+    yield { stop: CLAUDE_STOP[msg.stop_reason] || 'end', full: (msg.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('') };
+  }
+  /** Reads an answer: the text so far goes to onText as it grows. Returns { text, stop }. */
+  async function readAnswer(events, onText) {
+    let text = '', stop = 'end', full = '';
+    for await (const ev of events) {
+      if (ev.text) { text += ev.text; if (onText) onText(text); }
+      if (ev.stop) { stop = ev.stop; full = ev.full || ''; }
+    }
+    return { text: text || full, stop };
+  }
+
+  return { strictSchema, openaiStrict, nullable, dropNulls, sseParser, openaiChunk, openaiEvents, claudeEvents, readAnswer };
 });
