@@ -791,57 +791,13 @@ function noteContext(n) {
     default: return '';
   }
 }
-const WAVE = [.22, .36, .57, .43, .71, .86, .5, .29, .64, .93, .71, .43, .29, .57, .79, 1, .64, .36, .22, .43, .64, .86, .57, .36, .5, .71, .43, .29, .22, .36];
-function waveHtml(n) {
-  const count = Math.max(10, Math.floor((n.w - 24 - 42) / 5));
-  const played = Math.round(count * (n.progress || 0));
-  return Array.from({ length: count }, (_, i) => `<i class="${i < played ? 'on' : ''}" style="height:${Math.max(3, Math.round(28 * WAVE[i % WAVE.length]))}px"></i>`).join('');
-}
 function chipHtml(id, extra = '') { const b = B[id]; return `<span class="chip t-${b.tone} ${extra}">${icon(b.icon, 's12')}${esc(b.label)}</span>`; }
 
+/* The note features (freeboard-render.js) draw every note type on the canvas, from the facts in note-facts.js.
+   This plain fallback shows a note's text (and a checklist's tasks) for a type nobody draws, or if they failed to load. */
 function typeBody(n) {
-  const m = n.meta;
-  switch (n.type) {
-    case 'checklist':
-      return `<div>${n.tasks.map((t, i) => `<label class="task ${t.done ? 'done' : ''}"><input type="checkbox" data-task="${i}" ${t.done ? 'checked' : ''}/><span>${esc(t.title)}</span></label>`).join('')}</div>`;
-    case 'webPreview':
-      return `<div class="thumb web"><div class="dots"><i></i><i></i><i></i></div><div class="bar h"></div><div class="bar" style="width:90%"></div><div class="bar" style="width:84%"></div><div class="cells"><i></i><i></i><i></i></div></div><div class="monoline">${esc(host(n.url || n.body))}</div>`;
-    case 'voice': case 'audio':
-      return `<div class="player"><button class="play" data-play aria-label="${n.playing ? 'Pause' : 'Play'}">${icon(n.playing ? 'pause' : 'play', 'fill s14')}</button><div class="wave" aria-hidden="true">${waveHtml(n)}</div></div><div class="body ${n.type === 'voice' ? 'italic' : ''}">${esc(n.body)}</div>`;
-    case 'pdf': case 'fileAttachment': {
-      const bits = [fileName(n.url), m.fileSize || m.size].filter(Boolean).join(' · ');
-      return `<div class="thumb pages"><i></i><i></i></div><div class="monoline">${esc(bits)}</div>`;
-    }
-    case 'video':
-      return `<div class="thumb video"><button class="playbig" data-play aria-label="${n.playing ? 'Pause' : 'Play'}">${icon(n.playing ? 'pause' : 'play', 'fill s16')}</button>${m.duration ? `<span class="duration">${esc(m.duration)}</span>` : ''}</div><div class="sub">${esc(n.body)}</div>`;
-    case 'screenClip':
-      return `<div class="thumb clip"><div>${icon('image')}${m.dimensions ? `<div class="mono" style="font-size:11px;margin-top:4px">${esc(m.dimensions)}</div>` : ''}</div></div><div class="sub">${esc(n.body)}</div>`;
-    case 'iconStamp':
-      return `<div class="stamp">${icon('bulb', '').replace('class="i ', 'style="width:40px;height:40px" class="i ')}</div><div class="sub">${esc(n.body)}</div>`;
-    case 'emailLink': {
-      const e = emailOf(n);
-      return `<div class="person"><span class="avatar">${esc(initials(e))}</span><span class="who"><b>${esc(nameFromEmail(e))}</b><span class="monoline">${esc(e)}</span></span></div>`;
-    }
-    case 'invitation': {
-      const r = (m.rsvp || '').match(/(\d+)\s*\/\s*(\d+)/);
-      return `<div class="body" style="font-size:12.5px">${esc(n.body)}</div>${r ? `<div class="row" style="color:var(--ink-2);font-size:12.5px">${icon('users', 's16')}${r[1]} of ${r[2]} attending</div>` : ''}`;
-    }
-    case 'calendar': {
-      const d = m.date ? new Date(m.date + 'T12:00:00') : null;
-      const mon = d ? d.toLocaleString('en', { month: 'short' }).toUpperCase() : '';
-      return `<div class="row" style="align-items:flex-start">${d ? `<div class="datebox"><small>${mon}</small><b>${d.getDate()}</b></div>` : ''}<div class="body" style="font-size:12.5px">${esc(n.body)}</div></div>`;
-    }
-    case 'alarm': {
-      const t = ((m.alarmTime || n.title).match(/\d{1,2}:\d{2}/) || [])[0];
-      return `<div class="row">${t ? `<span class="bigtime">${t}</span>` : ''}<span class="sub" style="white-space:normal">${esc(n.body)}</span></div>`;
-    }
-    case 'appShortcut':
-      return `<div class="monoline">${esc(n.url || n.body)}</div><div><button class="btn" data-launch style="height:30px;font-size:12.5px">${icon('external', 's14')}Launch</button></div>`;
-    case 'hyperlink': case 'bookmark':
-      return `${n.url ? `<div class="monoline">${esc(host(n.url))}</div>` : ''}<div class="body" style="font-size:12.5px">${esc(n.body === n.url ? '' : n.body)}</div>`;
-    default:
-      return `<div class="body">${esc(n.body)}</div>`;
-  }
+  if (n.type === 'checklist') return `<div>${n.tasks.map((t, i) => `<label class="task ${t.done ? 'done' : ''}"><input type="checkbox" data-task="${i}" ${t.done ? 'checked' : ''}/><span>${esc(t.title)}</span></label>`).join('')}</div>`;
+  return `<div class="body">${esc(n.body)}</div>`;
 }
 
 function noteHtml(n) {
@@ -1245,7 +1201,7 @@ const pad2 = window.PDPlanCore.pad2;   // dates have one home: plan-core.js
 
 /** The big, type-specific content area shared by Quick Look and the expanded view. */
 function viewerStage(n, lg) {
-  const m = n.meta || {}; const t = TYPES[n.type] || TYPES.text;
+  const m = n.meta || {}; const t = TYPES[n.type] || TYPES.text; const NF = window.PDNoteFacts;
   const doc = (ph = 'Write anything…') => `<textarea class="doc" data-vf="body" placeholder="${ph}" aria-label="Note text">${esc(n.body)}</textarea>`;
   const notes = (label = 'Notes', ph = 'Add notes…') => `<section><div class="sec-h">${label}</div><textarea class="field" data-vf="body" placeholder="${ph}" aria-label="${label}">${esc(n.body)}</textarea></section>`;
   const hero = (art, title, sub, extra = '') => `<div class="hero">${art}<div class="grow"><b>${title}</b>${sub ? `<span>${sub}</span>` : ''}</div>${extra}</div>`;
@@ -1253,8 +1209,9 @@ function viewerStage(n, lg) {
   let html, fill = false;
   switch (n.type) {
     case 'pdf': case 'fileAttachment':
-      html = `<div class="spread"><span class="page head"></span><span class="page"></span></div>
-        <div class="cap">${m.pages ? `Pages 1–2 of ${esc(m.pages)}` : esc(fileName(n.url) || t.label)}${m.fileSize ? ` · ${esc(m.fileSize)}` : ''}</div>${notes()}`; break;
+      { const f = NF.fileFacts(n);
+        html = `<div class="spread"><span class="page head"></span><span class="page"></span></div>
+        <div class="cap">${esc([f.name, f.pages && `${f.pages} pages`, f.size].filter(Boolean).join(' · ') || t.label)}</div>${notes()}`; } break;
     case 'video':
       html = `<div class="vid"><button class="big" data-v="play" aria-label="${n.playing ? 'Pause' : 'Play'}">${icon(n.playing ? 'pause' : 'play', 'fill')}</button>
         ${m.duration ? `<span class="dur mono">${esc(m.duration)}</span>` : ''}<div class="scrub"><i style="width:${Math.round((n.progress || 0) * 100)}%"></i></div></div>${notes('Description')}`; break;
@@ -1273,23 +1230,23 @@ function viewerStage(n, lg) {
     case 'drawing':
       html = `<div class="drawbox">${n.scribbles?.length ? `<svg viewBox="0 0 ${n.w} ${n.h}" preserveAspectRatio="xMidYMid meet">${inkLayer(n.scribbles)}</svg>` : `<span class="muted">${icon('pen')}<br/>No ink yet — draw on the note with the Draw tool</span>`}</div>${notes()}`; break;
     case 'checklist': {
-      const done = tasksDone(n), total = n.tasks.length;
+      const { done, total } = NF.taskProgress(n);
       html = `<div class="progress"><div class="row" style="justify-content:space-between"><span class="muted">${done} of ${total} done</span><span class="mono muted">${total ? Math.round(done / total * 100) : 0}%</span></div><div class="track"><i style="width:${total ? done / total * 100 : 0}%"></i></div></div>
         <div class="tasks">${n.tasks.map((x, i) => `<label class="vtask ${x.done ? 'done' : ''}"><input type="checkbox" data-vtask="${i}" ${x.done ? 'checked' : ''}/><span>${esc(x.title)}</span></label>`).join('')}</div>
         <label class="newtask">${icon('plus', 's16')}<input data-vnewtask placeholder="Add a task and press Enter" aria-label="New task"/></label>${notes()}`; break;
     }
     case 'calendar': {
-      const d = m.date ? new Date(m.date + 'T12:00:00') : null;
-      html = hero(d ? `<span class="datebox lg"><small>${d.toLocaleString('en', { month: 'short' }).toUpperCase()}</small><b>${d.getDate()}</b></span>` : bigIcon('calendar'),
-        d ? esc(d.toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })) : 'No date yet', esc(m.time || m.location || '')) + doc('Agenda, people, details…'); break;
+      const d = NF.dateFacts(m.date);
+      html = hero(d ? `<span class="datebox lg"><small>${esc(d.mon)}</small><b>${d.day}</b></span>` : bigIcon('calendar'),
+        d ? esc(d.long) : 'No date yet', esc(m.time || m.location || '')) + doc('Agenda, people, details…'); break;
     }
     case 'alarm': {
-      const tm = ((m.alarmTime || n.title).match(/\d{1,2}:\d{2}/) || [])[0];
-      html = hero(tm ? `<span class="bigtime">${tm}</span>` : bigIcon('alarm'), 'Reminder', esc(m.repeat || '')) + doc('What should you remember?'); break;
+      const tm = NF.alarmTime(n);
+      html = hero(tm ? `<span class="bigtime">${esc(tm)}</span>` : bigIcon('alarm'), 'Reminder', esc(m.repeat || '')) + doc('What should you remember?'); break;
     }
     case 'invitation': {
-      const r = (m.rsvp || '').match(/(\d+)\s*\/\s*(\d+)/);
-      html = hero(bigIcon('users'), r ? `${r[1]} of ${r[2]} attending` : 'Invitation', esc(m.date || '')) + doc(); break;
+      const r = NF.rsvpCount(n);
+      html = hero(bigIcon('users'), r ? `${r.going} of ${r.total} attending` : 'Invitation', esc(m.date || '')) + doc(); break;
     }
     case 'emailLink': {
       const e = emailOf(n);

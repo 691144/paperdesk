@@ -1029,7 +1029,7 @@
   };
   const extraItems = []; // other modules (ai-tasks.js) add note actions here
   function noteItems(n) {
-    const hasAudio = (n.type === 'voice' || n.type === 'audio') && (n.meta?.audioDataUrl || n.meta?.dataUrl || /^(data:|blob:)/.test(n.url || ''));
+    const hasAudio = (n.type === 'voice' || n.type === 'audio') && !!window.PDNoteFacts.mediaSrc(n, 'audio');
     const textual = !['image', 'model3d', 'sketch'].includes(n.type);
     const items = [];
     if (hasAudio) items.push({ label: n.meta?.transcript ? 'Transcribe again' : 'Transcribe (speech to text)', icon: 'mic', action: () => transcribeNote(n) });
@@ -1392,7 +1392,7 @@
   }
   const noteEl = (n) => $(`.note[data-id="${CSS.escape(String(n.id))}"] .pd-inline-body`);
   function transcribeNote(n) {
-    const src = n.meta?.audioDataUrl || n.meta?.dataUrl || n.url;
+    const src = window.PDNoteFacts.mediaSrc(n, 'audio');
     if (!src) { toast('This note has no recording'); return; }
     run({ title: 'Transcribing…', phase: 'Reading the recording', exec: (io) => using('speech', async () => {
       const audio = await decodeAudio(src);
@@ -1550,8 +1550,9 @@
         ${notes}</div>`;
     }
     if (n.type === 'sketch' && m.sketch) return `<div class="vs ${lg ? 'lg' : ''}"><div class="ai-sketch-big">${sketchSvg(m.sketch)}</div><div class="sd-choice"><button type="button" class="btn" data-ai-paper="${esc(n.id)}">${icon('pen', 's16')}Draw on the paper (to erase or add to it)</button></div>${notes}</div>`;
-    if (n.type === 'image') return `<div class="vs ${lg ? 'lg' : ''}"><div class="clipimg" style="padding:8px;background:var(--surface-2)"><img src="${esc(m.dataUrl || '')}" alt="${esc(n.title)}" style="max-width:100%;max-height:${lg ? 620 : 420}px;border-radius:8px;object-fit:contain"/></div><div class="cap">${esc(m.ai ? `Made on this device with ${m.ai.model || 'AI'}: ${m.ai.prompt || ''}` : m.dimensions || '')}</div><div class="sd-choice"><button type="button" class="btn" data-ai-var="${esc(n.id)}">${icon('refresh', 's16')}New variation</button><a class="btn" href="${esc(m.dataUrl || '')}" download="${esc((n.title || 'picture').slice(0, 60))}.jpg">${icon('download', 's16')}Download</a></div>${notes}</div>`;
-    if (n.type === 'model3d') return `<div class="vs ${lg ? 'lg' : ''}"><div class="clipimg" style="padding:8px;background:var(--surface-2)"><img src="${esc(m.dataUrl || '')}" alt="${esc(n.title)}" style="max-width:100%;max-height:${lg ? 560 : 380}px;border-radius:8px;object-fit:contain"/></div><div class="cap">${+(m.scene?.parts?.length) || 0} parts · ${esc(m.ai?.prompt || '')}</div><div class="sd-choice"><button type="button" class="btn primary" data-ai3d-open="${esc(n.id)}">${icon('cube', 's16')}Turn in 3D and download</button></div>${notes}</div>`;
+    const pic = A.safeUrl(window.PDNoteFacts.mediaSrc(n, 'image'), /^image\//);   // nothing drawn yet: an icon, not a broken picture
+    if (n.type === 'image') return `<div class="vs ${lg ? 'lg' : ''}"><div class="clipimg" style="padding:8px;background:var(--surface-2)">${pic ? `<img src="${esc(pic)}" alt="${esc(n.title)}" style="max-width:100%;max-height:${lg ? 620 : 420}px;border-radius:8px;object-fit:contain"/>` : `${icon('image')}<span class="mono">No picture yet</span>`}</div><div class="cap">${esc(m.ai ? `Made on this device with ${m.ai.model || 'AI'}: ${m.ai.prompt || ''}` : m.dimensions || '')}</div><div class="sd-choice"><button type="button" class="btn" data-ai-var="${esc(n.id)}">${icon('refresh', 's16')}New variation</button><a class="btn" href="${esc(m.dataUrl || '')}" download="${esc((n.title || 'picture').slice(0, 60))}.jpg">${icon('download', 's16')}Download</a></div>${notes}</div>`;
+    if (n.type === 'model3d') return `<div class="vs ${lg ? 'lg' : ''}"><div class="clipimg" style="padding:8px;background:var(--surface-2)">${pic ? `<img src="${esc(pic)}" alt="${esc(n.title)}" style="max-width:100%;max-height:${lg ? 560 : 380}px;border-radius:8px;object-fit:contain"/>` : `${icon('cube')}<span class="mono">No picture yet</span>`}</div><div class="cap">${+(m.scene?.parts?.length) || 0} parts · ${esc(m.ai?.prompt || '')}</div><div class="sd-choice"><button type="button" class="btn primary" data-ai3d-open="${esc(n.id)}">${icon('cube', 's16')}Turn in 3D and download</button></div>${notes}</div>`;
     if ((n.type === 'voice' || n.type === 'audio') && m.transcript?.segments?.length) {
       const segs = m.transcript.segments;
       const sec = `<section class="ai-transcript" data-ai-tr="${esc(n.id)}"><div class="sec-h">Transcript with times · ${esc(langName(m.transcript.lang || ''))}${m.transcript.model ? ` · ${esc(m.transcript.model)}` : ''}</div>${segs.map((s) => `<button type="button" data-ai-seek="${esc(+s.s || 0)}"><span class="mono">${esc(R.fmtTime(+s.s || 0))}</span>${esc(s.t)}</button>`).join('')}</section>`;

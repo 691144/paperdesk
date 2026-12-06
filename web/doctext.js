@@ -35,7 +35,7 @@
 
   const ocrLangs = () => { const m = { en: 'eng', el: 'ell', de: 'deu', fr: 'fra', es: 'spa', it: 'ita' }; const l = (AI?.cfg?.langs || ['en']).map((x) => m[x]).filter(Boolean); return (l.length ? l : ['eng']).join('+'); };
   const kindOf = (n) => (n.type === 'pdf' || n.meta?.docKind === 'pdf' ? 'pdf' : n.type === 'screenClip' || n.meta?.docKind === 'image' || /^image/i.test(n.meta?.mimeType || '') ? 'image' : '');
-  const source = (n) => n.meta?.dataUrl || n.meta?.blobUrl || '';
+  const source = (n) => window.PDNoteFacts.mediaSrc(n, kindOf(n) || 'pdf');
   const bytes = async (n) => (await fetch(source(n))).arrayBuffer();
   const clean = (t) => String(t || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_CHARS);
 

@@ -22,7 +22,7 @@
    localStorage "pd.kanban". */
 (function () {
   'use strict';
-  const A = window.PaperDeskApp, K = window.PDColumns, P = window.PDPlanCore;
+  const A = window.PaperDeskApp, K = window.PDColumns, P = window.PDPlanCore, NF = window.PDNoteFacts;
   if (!A || !K || !P) return;
   const { $, $$, esc, icon, S, save, pushUndo, findNote, ownerBoard, activeBoard, homeBoard, renderAll, toast, showMenu, promptText, confirmDialog, TYPES, chipHtml, chipsOf, plainTags, uid, freeSpot, ext } = A;
   const FX = window.PaperDeskFeatures || {};
@@ -122,15 +122,15 @@
   }
 
   /* ------------------------------------------------------------ card previews */
-  const imgSrc = (n) => { const m = n.meta || {}; return m.dataUrl || m.blobUrl || (/^(data:image|blob:|https?:.*\.(png|jpe?g|gif|webp|svg)(\?|$))/i.test(n.url || '') ? n.url : ''); };
+  const imgSrc = (n) => A.safeUrl(NF.mediaSrc(n, 'image'), /^image\//);
   function preview(n) {
     const m = n.meta || {};
     const textBody = (s) => (s ? `<div class="kb-text">${esc(s)}</div>` : '');
     switch (n.type) {
       case 'checklist': {
-        const done = n.tasks.filter((t) => t.done).length, total = n.tasks.length;
+        const { done, total, pct } = NF.taskProgress(n);
         const max = pref.density === 'rich' ? 8 : 4;
-        return `${total ? `<div class="kb-prog" title="${done} of ${total} done"><i style="width:${Math.round(done / total * 100)}%"></i></div>` : ''}
+        return `${total ? `<div class="kb-prog" title="${done} of ${total} done"><i style="width:${pct}%"></i></div>` : ''}
           <div class="kb-tasks">${n.tasks.slice(0, max).map((t, i) => `<label class="kb-task ${t.done ? 'done' : ''}"><input type="checkbox" data-kb-task="${i}" ${t.done ? 'checked' : ''}/><span>${esc(t.title)}</span>${t.due ? `<em class="kb-tdue">${esc(t.due.slice(5))}</em>` : ''}${t.sub?.length ? `<em class="kb-tsub">${t.sub.filter((s) => s.done).length}/${t.sub.length}</em>` : ''}</label>`).join('')}
           ${total > max ? `<div class="kb-more">+${total - max} more</div>` : ''}</div>`;
       }
@@ -152,29 +152,29 @@
         return R && m.chart ? `<div class="kb-media chart">${R.chartSvg(m.chart, { w: 280, h: pref.density === 'rich' ? 170 : 120 })}</div>` : textBody(n.body);
       }
       case 'voice': case 'audio': {
-        const tr = m.transcript?.text || (m.transcript?.segments || []).map((s) => s.text).join(' ');
+        const tr = NF.transcriptOf(n);
         return `<div class="kb-audio"><button type="button" class="kb-play" data-kb-play aria-label="${n.playing ? 'Pause' : 'Play'}">${icon(n.playing ? 'pause' : 'play', 'fill s14')}</button><span class="kb-wave" aria-hidden="true">${'<i></i>'.repeat(18)}</span><span class="kb-dur">${esc(m.duration || '')}</span></div>${textBody(tr || n.body)}`;
       }
       case 'video': {
-        const src = m.dataUrl || m.blobUrl || (/^(blob:|data:|https?:)/i.test(n.url || '') ? n.url : '');
+        const src = A.safeUrl(NF.mediaSrc(n, 'video'), /^video\//);
         return `<div class="kb-media video">${src ? `<video src="${esc(src)}" preload="metadata" muted playsinline></video>` : ''}<span class="kb-playbig">${icon('play', 'fill s16')}</span>${m.duration ? `<span class="kb-badge">${esc(m.duration)}</span>` : ''}</div>${textBody(n.body)}`;
       }
       case 'pdf': case 'fileAttachment': {
-        const name = (n.url || '').split(/[\\/]/).pop() || n.title;
-        return `<div class="kb-file">${icon(n.type === 'pdf' ? 'file' : 'clip', 's18')}<div><b>${esc(name)}</b><small>${esc([m.pages, m.fileSize || m.size].filter(Boolean).join(' · '))}</small></div></div>${textBody(m.textPreview || n.body)}`;
+        const f = NF.fileFacts(n);
+        return `<div class="kb-file">${icon(n.type === 'pdf' ? 'file' : 'clip', 's18')}<div><b>${esc(f.name)}</b><small>${esc([f.pages, f.size].filter(Boolean).join(' · '))}</small></div></div>${textBody(m.textPreview || n.body)}`;
       }
       case 'webPreview': case 'hyperlink': case 'bookmark': {
-        const host = A.host(n.url || n.body);
-        const shot = m.dataUrl || m.snapshot;
-        return `${shot ? `<div class="kb-media"><img src="${esc(shot)}" alt="" loading="lazy"/></div>` : ''}<div class="kb-site">${host ? `<img src="${esc(A.faviconOf(host.split('/')[0]))}" width="14" height="14" alt=""/>` : icon('globe', 's14')}<span>${esc(host || n.url)}</span></div>${textBody(n.body === n.url ? '' : n.body)}`;
+        const host = NF.linkDomain(n);
+        const shot = imgSrc(n) || A.safeUrl(m.snapshot, /^image\//);
+        return `${shot ? `<div class="kb-media"><img src="${esc(shot)}" alt="" loading="lazy"/></div>` : ''}<div class="kb-site">${host ? `<img src="${esc(A.faviconOf(host))}" width="14" height="14" alt=""/>` : icon('globe', 's14')}<span>${esc(host || n.url)}</span></div>${textBody(n.body === n.url ? '' : n.body)}`;
       }
       case 'alarm': {
-        const t = ((m.alarmTime || n.title).match(/\d{1,2}:\d{2}/) || [])[0] || m.time24;
+        const t = NF.alarmTime(n);
         return `<div class="kb-when">${icon('alarm', 's14')}<b>${esc(t || '')}</b><span>${esc(m.dateIso || '')}</span></div>${textBody(n.body)}`;
       }
       case 'calendar': {
-        const d = m.date ? new Date(m.date + 'T12:00:00') : null;
-        return `<div class="kb-when">${d ? `<span class="kb-datebox"><small>${d.toLocaleString(undefined, { month: 'short' }).toUpperCase()}</small><b>${d.getDate()}</b></span>` : icon('calendar', 's14')}<span>${esc([m.time, m.location].filter(Boolean).join(' · '))}</span></div>${textBody(n.body)}`;
+        const d = NF.dateFacts(m.date);
+        return `<div class="kb-when">${d ? `<span class="kb-datebox"><small>${esc(d.mon)}</small><b>${d.day}</b></span>` : icon('calendar', 's14')}<span>${esc([m.time, m.location].filter(Boolean).join(' · '))}</span></div>${textBody(n.body)}`;
       }
       case 'emailLink': {
         const e = A.emailOf(n);

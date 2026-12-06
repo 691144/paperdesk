@@ -86,7 +86,7 @@
     return alarmModalEl;
   }
 
-  const extractAlarmTime24 = (n) => RC.timeOf(n.meta || {}, n.title) || '17:30';
+  const extractAlarmTime24 = (n) => window.PDNoteFacts.alarmTime(n) || '17:30';
 
   /** A system notification, through the service worker where there is one (Android needs that; `new Notification` throws there). */
   async function systemNotify(note, body) {

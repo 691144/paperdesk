@@ -11,6 +11,7 @@
   } = App;
   const { workspaceFile: WF, pwa: PWA } = window.PaperDeskParts;
   const { download, sendCtx } = WF;
+  const NF = window.PDNoteFacts;
   const FB = (window.PaperDeskParts = window.PaperDeskParts || {}).fb || (window.PaperDeskParts.fb = {});
 
   // what the other parts use from this one
@@ -29,12 +30,11 @@
      ------------------------------------------------------------------ */
   function renderOfficeOrPdfThumb(n) {
     const m = n.meta || {};
-    const kind = m.docKind || FB.detectDocKind(n.url || n.title, m.mimeType);
-    const fname = fileName(n.url || n.title) || n.title || 'Document';
-    const size = m.fileSize || m.size || '';
+    const f = NF.fileFacts(n);
+    const kind = f.kind, fname = f.name, size = f.size;
 
-    if (kind === 'pdf' || n.type === 'pdf') {
-      const pdfSrc = App.safeUrl(m.dataUrl || m.blobUrl, /^application\/pdf$/);
+    if (kind === 'pdf') {
+      const pdfSrc = App.safeUrl(NF.mediaSrc(n, 'pdf'), /^application\/pdf$/);
       return `
         <div class="pd-doc-thumb">
           <span class="pd-doc-badge pdf">PDF</span>
@@ -47,7 +47,7 @@
           }
         </div>
         <div class="row" style="justify-content:space-between;font-size:11px;color:var(--ink-3)">
-          <span class="monoline">${esc([fname, m.pages, size].filter(Boolean).join(' · '))}</span>
+          <span class="monoline">${esc(f.line)}</span>
           <button class="btn ghost" data-launch style="height:22px;padding:0 6px;font-size:11px">${icon('external', 's12')}Open</button>
         </div>
       `;
@@ -55,7 +55,7 @@
 
     if (kind === 'excel') {
       const rows = Array.isArray(m.sheetRows) && m.sheetRows.length ? m.sheetRows : null;
-      const ext = (fname.split('.').pop() || 'xlsx').toUpperCase().slice(0, 5);
+      const ext = f.ext || 'XLSX';
       return `
         <div class="pd-doc-thumb">
           <span class="pd-doc-badge excel">${esc(ext)}</span>
@@ -88,7 +88,7 @@
     }
 
     const badgeCls = kind === 'word' ? 'word' : 'file';
-    const badgeTxt = kind === 'word' ? 'DOCX' : (fname.split('.').pop() || 'FILE').toUpperCase().slice(0, 5);
+    const badgeTxt = kind === 'word' ? 'DOCX' : (f.ext || 'FILE');
     return `
       <div class="pd-doc-thumb">
         <span class="pd-doc-badge ${badgeCls}">${esc(badgeTxt)}</span>
@@ -113,8 +113,7 @@
         return `<textarea class="pd-inline-body edit-body" data-note-field="body" placeholder="Write anything on the paper…">${esc(n.body)}</textarea>`;
 
       case 'checklist': {
-        const done = n.tasks.filter((t) => t.done).length;
-        const pct = n.tasks.length ? Math.round((done / n.tasks.length) * 100) : 0;
+        const { pct } = NF.taskProgress(n);
         return `
           <div class="pd-cl-bar" title="${pct}% complete"><i style="width:${pct}%"></i></div>
           <div class="pd-cl-wrap">
@@ -195,9 +194,8 @@
 
       case 'calendar': {
         const dateVal = m.date || FB.localIso();
-        const dObj = new Date(dateVal + 'T12:00:00');
-        const mon = !isNaN(dObj) ? dObj.toLocaleString(undefined, { month: 'short' }).toUpperCase() : '';
-        const dayNum = !isNaN(dObj) ? dObj.getDate() : '–';
+        const df = NF.dateFacts(dateVal);
+        const mon = df ? df.mon : '', dayNum = df ? df.day : '–';
         return `
           <div class="pd-cal-row">
             <div class="datebox">
@@ -251,7 +249,7 @@
         return renderOfficeOrPdfThumb(n);
 
       case 'video': {
-        const vidSrc = App.safeUrl(m.dataUrl || m.blobUrl || n.url, /^video\//);
+        const vidSrc = App.safeUrl(NF.mediaSrc(n, 'video'), /^video\//);
         return `
           <div class="thumb video" style="position:relative">
             ${vidSrc
@@ -266,7 +264,7 @@
       }
 
       case 'screenClip': {
-        const imgSrc = App.safeUrl(m.dataUrl || m.blobUrl || n.url, /^image\//);
+        const imgSrc = App.safeUrl(NF.mediaSrc(n, 'image'), /^image\//);
         return `
           <div class="thumb clip" style="overflow:hidden;position:relative">
             ${imgSrc
@@ -283,8 +281,8 @@
       }
 
       case 'webPreview': {
-        const domain = host(n.url || '');
-        const fav = domain ? App.faviconOf(domain.split('/')[0]) : '';
+        const domain = n.url ? NF.linkDomain(n) : '';
+        const fav = domain ? App.faviconOf(domain) : '';
         return `
           <div class="thumb web" style="padding:0;gap:0">
             <div style="display:flex;align-items:center;gap:6px;padding:5px 8px;background:var(--surface-2);border-bottom:1px solid var(--line)">
@@ -331,7 +329,7 @@
 
       case 'hyperlink':
       case 'bookmark': {
-        const domain = host(n.url).split('/')[0];
+        const domain = n.url ? NF.linkDomain(n) : '';
         const fav = domain ? App.faviconOf(domain) : '';
         return `
           <div class="row" style="gap:6px">
@@ -465,29 +463,24 @@
   }
   function baseViewerStage(n, lg) {
     const m = n.meta || {};
-    if (n.type === 'screenClip' && (m.dataUrl || m.blobUrl)) {
+    const shot = n.type === 'screenClip' ? App.safeUrl(NF.mediaSrc(n, 'image'), /^image\//) : '';
+    if (shot) {
       return `<div class="vs ${lg ? 'lg' : ''}">
-        <div class="clipimg" style="padding:8px;background:var(--surface-2)"><img src="${esc(App.safeUrl(m.dataUrl || m.blobUrl, /^image\//))}" alt="${esc(n.title)}" style="max-width:100%;max-height:420px;border-radius:8px;object-fit:contain"/></div>
+        <div class="clipimg" style="padding:8px;background:var(--surface-2)"><img src="${esc(shot)}" alt="${esc(n.title)}" style="max-width:100%;max-height:420px;border-radius:8px;object-fit:contain"/></div>
         <div class="cap">${esc(m.dimensions || '')}</div>
         <section><div class="sec-h">Notes</div><textarea class="field" data-vf="body" placeholder="Add notes…">${esc(n.body)}</textarea></section>
       </div>`;
     }
     if ((n.type === 'pdf' || n.type === 'fileAttachment') && (m.dataUrl || m.blobUrl || m.sheetRows || m.textPreview || FB.detectDocKind(n.url || n.title, m.mimeType) !== 'file')) {
-      const kind = m.docKind || FB.detectDocKind(n.url || n.title, m.mimeType);
-      if ((kind === 'pdf' || n.type === 'pdf') && (m.dataUrl || m.blobUrl)) {
+      const f = NF.fileFacts(n), kind = f.kind, pdfSrc = kind === 'pdf' ? App.safeUrl(NF.mediaSrc(n, 'pdf'), /^application\/pdf$/) : '';
+      if (pdfSrc) {
         return `<div class="vs ${lg ? 'lg' : ''}">
-          <iframe src="${esc(App.safeUrl(m.dataUrl || m.blobUrl, /^application\/pdf$/))}" style="width:100%;height:${lg ? '540px' : '400px'};border:1px solid var(--line);border-radius:12px;background:#fff" title="${esc(n.title)}"></iframe>
+          <iframe src="${esc(pdfSrc)}" style="width:100%;height:${lg ? '540px' : '400px'};border:1px solid var(--line);border-radius:12px;background:#fff" title="${esc(n.title)}"></iframe>
           <section><div class="sec-h">Notes</div><textarea class="field" data-vf="body" placeholder="Add notes…">${esc(n.body)}</textarea></section>
         </div>`;
       }
-      if (kind === 'excel') {
-        const rows = m.sheetRows || [
-          ['Metric', 'Q1', 'Q2', 'Q3', 'Q4 Forecast'],
-          ['ARR ($M)', '1.42', '1.95', '2.68', '3.40'],
-          ['Net Retention', '94%', '96%', '97%', '98%'],
-          ['Gross Margin', '71%', '74%', '78%', '80%'],
-          ['Active Teams', '410', '620', '890', '1,250'],
-        ];
+      if (kind === 'excel' && Array.isArray(m.sheetRows) && m.sheetRows.length) {
+        const rows = m.sheetRows;
         return `<div class="vs ${lg ? 'lg' : ''}">
           <div style="border:1px solid var(--line);border-radius:12px;overflow:hidden">
             <table class="pd-mini-sheet" style="font-size:13px">
@@ -495,7 +488,7 @@
               <tbody>${rows.slice(1).map((r) => `<tr>${r.map((c) => `<td style="padding:8px 12px;max-width:none">${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody>
             </table>
           </div>
-          <div class="cap">${esc(fileName(n.url) || n.title)} ${m.size ? `· ${esc(m.size)}` : ''}</div>
+          <div class="cap">${esc([f.name, f.size].filter(Boolean).join(' · '))}</div>
           <section><div class="sec-h">Notes</div><textarea class="field" data-vf="body" placeholder="Spreadsheet notes…">${esc(n.body)}</textarea></section>
         </div>`;
       }

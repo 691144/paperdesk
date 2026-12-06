@@ -38,18 +38,8 @@
     { id: 'target', emoji: '🎯', label: 'Goal', color: '#0369A1' },
   ];
 
-  function detectDocKind(nameOrUrl = '', mime = '') {
-    const ext = (nameOrUrl.split('?')[0].split('.').pop() || '').toLowerCase();
-    if (ext === 'pdf' || /pdf/i.test(mime)) return 'pdf';
-    if (['xlsx', 'xls', 'csv', 'tsv', 'ods'].includes(ext) || /spreadsheet|excel|csv/i.test(mime)) return 'excel';
-    if (['docx', 'doc', 'rtf', 'odt'].includes(ext) || /word/i.test(mime)) return 'word';
-    if (['pptx', 'ppt', 'odp', 'key'].includes(ext) || /presentation|powerpoint/i.test(mime)) return 'ppt';
-    if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'].includes(ext) || /^image\//i.test(mime)) return 'image';
-    if (['mp4', 'webm', 'mov', 'mkv', 'avi'].includes(ext) || /^video\//i.test(mime)) return 'video';
-    if (['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac'].includes(ext) || /^audio\//i.test(mime)) return 'audio';
-    if (['txt', 'md', 'json', 'js', 'ts', 'py', 'html', 'css', 'xml', 'yaml', 'yml'].includes(ext) || /^text\//i.test(mime)) return 'text';
-    return 'file';
-  }
+  // One rule for every view (note-facts.js).
+  const detectDocKind = (nameOrUrl = '', mime = '') => window.PDNoteFacts.docKind(nameOrUrl, mime);
 
   function formatBytes(bytes) {
     if (!bytes || isNaN(bytes)) return '';
