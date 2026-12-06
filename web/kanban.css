@@ -10,7 +10,7 @@
 .kb { --colw: 292px; }
 .kb[data-width="narrow"] { --colw: 236px; }
 .kb[data-width="wide"] { --colw: 360px; }
-.kb-col { --kc: var(--ink-3); flex: 0 0 var(--colw); max-height: 100%; display: flex; flex-direction: column; border-radius: 14px;
+.kb-col { --kc: var(--ink-3); flex: 0 0 var(--colw); min-width: 0; max-height: 100%; display: flex; flex-direction: column; border-radius: 14px;
   background: color-mix(in srgb, var(--kc) 7%, var(--surface-2)); border: 1px solid color-mix(in srgb, var(--kc) 18%, var(--line)); }
 .kb-col.inbox { border-style: dashed; }
 .kb-col-head { display: flex; align-items: center; gap: 8px; padding: 10px 8px 8px 12px; font-weight: 600; font-size: 14px; user-select: none; }
@@ -154,6 +154,9 @@ button.col-chip:hover { background: color-mix(in srgb, var(--kc) 10%, var(--surf
   .kb-cols { padding: 4px 12px 110px; scroll-snap-type: x mandatory; gap: 10px; }
   .kb { --colw: min(86vw, 340px); }
   .kb-col { scroll-snap-align: start; }
+  /* Snapping would pull every small auto-scroll back to the column it started from, so a dragged card could
+     never reach a column off the screen: it is off while a card or column is being dragged. */
+  body.kb-dragging .kb-cols { scroll-snap-type: none; }
 }
 
 /* ---------------------------------------------------------------- fences (frames on the canvas) */

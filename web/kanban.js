@@ -261,6 +261,7 @@
       <div class="kb-cols">${groups.map((g) => columnHtml(g, board)).join('')}
         ${pref.groupBy === 'column' ? `<button type="button" class="kb-newcol" data-kb-newcol>${icon('plus', 's16')}Add column</button>` : ''}</div></div>`;
     if (keep) { const s = $('#structured .kb-cols'); s.scrollLeft = keep.left; for (const l of $$('.kb-list', s)) if (keep.lists[l.dataset.list] != null) l.scrollTop = keep.lists[l.dataset.list]; }
+    holdTouchOn($('#structured .kb'));
     restoreFocus(focus);
   }
   /* Redrawing the board replaces every element: remember what had the keyboard focus and give it back afterwards. */
@@ -530,10 +531,13 @@
   /* ------------------------------------------------------------ drag and drop (pointer events: mouse, pen, touch) */
   let drag = null;
   st.addEventListener('dragstart', (e) => { if (e.target.closest?.('.kb')) e.preventDefault(); });   // no native image/text dragging
-  // A touch drag must stop the page from scrolling under the finger. Browsers decide whether a touch can be
-  // cancelled when it starts, so this listener cannot be added only once a drag begins; instead it sits on the
-  // board area alone (not the whole document), and does nothing unless a card drag is under way.
-  st.addEventListener('touchmove', (e) => { if (drag?.started) e.preventDefault(); }, { passive: false });
+  // A touch drag must stop the page from scrolling under the finger. Browsers decide when a touch starts whether
+  // it can be cancelled, from the listeners on the element touched, so this listener cannot wait for the drag to
+  // begin. It goes on the things a drag starts from (cards and column handles) each time the board is drawn, and
+  // does nothing unless a drag is under way. A swipe anywhere else on the board, and in the grid and list views
+  // (which share #structured), scrolls without waiting for the page.
+  function holdTouch(e) { if (drag?.started) e.preventDefault(); }
+  function holdTouchOn(root) { if (root) for (const el of $$('.kb-card, [data-kb-colgrip]', root)) el.addEventListener('touchmove', holdTouch, { passive: false }); }
   st.addEventListener('pointerdown', (e) => {
     if (!e.target.closest('.kb') || e.button !== 0) return;
     // A second finger (a pinch) never starts another drag: it cancels a drag that has not begun yet.
