@@ -1,4 +1,4 @@
-// Run with: node --test tests
+// Run with: node --test tests/*.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const K = require('../web/columns-core.js');
@@ -107,9 +107,6 @@ test('frameAt and fitFrame', () => {
   const f = K.fitFrame([b.notes[0]]);
   assert.ok(K.inside(b.notes[0], f));
   assert.ok(f.w >= K.FENCE.MIN_W && f.h >= K.FENCE.MIN_H);
-  const loose = [note('z', { x: 60, y: 60 })];
-  const moved = K.clearFrames({ c1: b.columns[c1.id].frame }, loose, { x: 50, y: 40, w: 400, h: 300 });
-  assert.ok(moved.z.y >= 340, 'a loose note under a frame moves below the frames');
 });
 
 test('sync: columns added on two devices are both kept; card moves and text edits merge', async () => {
@@ -140,4 +137,68 @@ test('sync: renaming one column while moving another frame merges inside the col
   const { doc } = C.merge3(base, l, r);
   assert.equal(doc.boards.d.columns[c1].title, 'Backlog');
   assert.equal(doc.boards.d.columns[c2].frame.x, 500);
+});
+
+test('cards with equal ranks (two devices added to the same empty column) can still be moved', () => {
+  const b = desk('d', [note('a', { col: 'c', rank: 'V' }), note('b', { col: 'c', rank: 'V' }), note('c2', { col: 'c', rank: 'V' })], { columns: { c: { title: 'C', color: 'blue', rank: 'V' } } });
+  assert.doesNotThrow(() => K.placeCard(b, b.notes[2], 'c', 'b'));
+  const order = K.cardsIn(b, 'c').map((n) => n.id);
+  assert.deepEqual(order, ['a', 'c2', 'b']);
+});
+
+test('default columns have fixed ids, so two devices creating them agree', () => {
+  const x = desk('d'), y = desk('d');
+  K.ensureColumns(x); K.ensureColumns(y);
+  assert.deepEqual(Object.keys(x.columns), Object.keys(y.columns));
+  assert.deepEqual(Object.keys(x.columns), ['col_todo', 'col_doing', 'col_done']);
+});
+
+test('stepTarget names the next column without moving the note', () => {
+  const b = desk('d', [note('a')]); K.ensureColumns(b);
+  const [todo, doing, done] = K.columnsOf(b).map((c) => c.id);
+  assert.equal(K.stepTarget(b, b.notes[0], 1), todo, 'from the Inbox the first step is the first column');
+  assert.equal(K.stepTarget(b, b.notes[0], -1), undefined, 'nothing left of the Inbox');
+  K.placeCard(b, b.notes[0], doing, null);
+  assert.equal(K.stepTarget(b, b.notes[0], -1), todo);
+  assert.equal(K.stepTarget(b, b.notes[0], 1), done);
+  assert.equal(K.colOf(b, b.notes[0]), doing, 'unchanged');
+});
+
+test('sameColumn maps a column to another desk by name, never by a foreign id', () => {
+  const a = desk('a'); K.ensureColumns(a);
+  const other = desk('b'); const later = K.addColumn(other, ' doing ');
+  const [todo, doing] = K.columnsOf(a).map((c) => c.id);
+  assert.equal(K.sameColumn(a, doing, a), doing, 'same desk keeps the id');
+  assert.equal(K.sameColumn(a, doing, other), later, 'matched by name, ignoring case and spaces');
+  assert.equal(K.sameColumn(a, todo, other), undefined, 'no such column there');
+  assert.equal(K.sameColumn(a, null, other), null, 'the Inbox is the Inbox everywhere');
+});
+
+test('cardsByColumn groups every card in one pass, in rank order', () => {
+  const b = desk('d', [note('a'), note('b'), note('c'), note('x', { col: 'gone' })]); K.ensureColumns(b);
+  const [todo] = K.columnsOf(b).map((c) => c.id);
+  K.placeCard(b, b.notes[1], todo, null); K.placeCard(b, b.notes[0], todo, 'b');
+  const m = K.cardsByColumn(b);
+  assert.deepEqual(m.get(todo).map((n) => n.id), ['a', 'b']);
+  assert.deepEqual(m.get(null).map((n) => n.id), ['c', 'x'], 'a column that no longer exists counts as the Inbox');
+  assert.equal(m.size, 4);
+});
+
+test('rankAt places between shown neighbours, or says it cannot', () => {
+  const list = [{ rank: 'B' }, { rank: 'D' }, { rank: 'D' }];
+  const r = K.rankAt(list, 1); assert.ok(r > 'B' && r < 'D');
+  assert.ok(K.rankAt(list, 0) < 'B');
+  assert.ok(K.rankAt(list, 3) > 'D');
+  assert.equal(K.rankAt(list, 2), null, 'equal neighbours leave no room');
+  assert.equal(K.rankAt([{ rank: 'B' }, {}], 1), null, 'a neighbour without a rank leaves no room');
+});
+
+test('tags group and list without regard to case', () => {
+  const ns = [note('a', { tags: ['Home', 'home'] }), note('b', { tags: ['HOME', ' #work '] }), note('c')];
+  assert.deepEqual(K.allTags(ns), ['Home', 'work']);
+  const { groups, none } = K.groupByTag(ns);
+  assert.deepEqual(groups.get('home').map((n) => n.id), ['a', 'b'], 'a note counts once per tag');
+  assert.deepEqual(groups.get('work').map((n) => n.id), ['b']);
+  assert.deepEqual(none.map((n) => n.id), ['c']);
+  assert.deepEqual(K.parseTags('#Home, home; work\n'), ['Home', 'work']);
 });

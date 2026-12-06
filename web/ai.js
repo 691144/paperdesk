@@ -1,16 +1,19 @@
-/* PaperDesk AI, all on this device.
+/* PaperDesk AI, on this device unless you choose a cloud model.
    - Speech to text: Whisper (transformers.js) in ai-asr-worker.js.
    - Writing help, checklists, charts, diagrams, drawings and 3D specs: a small
-     language model (WebLLM, WebGPU) in ai-llm-worker.js.
+     language model (WebLLM, WebGPU) in ai-llm-worker.js, or a cloud model
+     (Claude, or any OpenAI-compatible endpoint) with the user's own key.
    - Pictures: SD-Turbo (ONNX Runtime, WebGPU) in ai-image-worker.js.
-   Models download once from Hugging Face and stay in this browser's storage.
-   Notes, recordings and prompts never leave the device. */
+   Models download once from Hugging Face and stay in this browser's storage, and
+   are unloaded from memory after a while without use. Recordings and pictures
+   never leave the device; with a cloud model on, the text of the notes used for a
+   text request is sent to that provider (the AI panel shows exactly what). */
 (function () {
   'use strict';
   const A = window.PaperDeskApp, R = window.PDAIRender, FX = window.PaperDeskFeatures || {};
   if (!A || !R) return;
   const { $, $$, esc, icon, toast, S, save, pushUndo, findNote, activeBoard, renderAll } = A;
-  const WEBLLM = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.86/+esm';
+  const WEBLLM = new URL('vendor/web-llm@0.2.86/web-llm.js', location.href).href;
   const RATE = 16000;
 
   /* ------------------------------------------------------------ note types */
@@ -62,34 +65,46 @@
     { id: 'Qwen3.5-0.8B-q4f16_1-MLC', name: 'Qwen 3.5 0.8B', mb: 447, gpu: true, about: 'Fastest and smallest; for phones and older computers. Simpler results.' },
   ];
   const IMAGE = [
-    { id: 'sd-turbo', name: 'SD-Turbo', mb: 2514, gpu: true, about: 'Pictures at 512 × 512 in one step. Stability AI licence for non-commercial use (fine for personal notes).' },
+    // computer: its 1.73 GB U-Net has to sit in memory in one piece, which crashes phone and tablet tabs.
+    { id: 'sd-turbo', name: 'SD-Turbo', mb: 2514, gpu: true, computer: true, about: 'Pictures at 512 × 512 in one step. Stability AI licence for non-commercial use (fine for personal notes). Needs a computer with 8 GB of memory or more.' },
   ];
   const KINDS = { speech: SPEECH, text: TEXT, image: IMAGE };
   const KIND_NAME = { speech: 'Speech to text', text: 'Writing and making', image: 'Pictures' };
   const modelOf = (kind) => KINDS[kind].find((m) => m.id === cfg[kind]) || null;
-  const usable = (m) => !m.gpu || (dev.gpu && (!m.f16 || dev.f16));
+  const bigEnough = () => !dev.mobile && dev.mem >= 8;
+  const usable = (m) => (!m.gpu || (dev.gpu && (!m.f16 || dev.f16))) && (!m.computer || bigEnough());
+  const whyNot = (m) => (m.gpu && !(dev.gpu && (!m.f16 || dev.f16)) ? 'needs WebGPU' + (m.f16 ? ' with 16-bit support' : '') : 'needs a computer with 8 GB of memory or more');
   function suggested(kind) {
     if (kind === 'speech') return dev.gpu && dev.f16 && !dev.mobile ? 'whisper-turbo' : dev.gpu ? 'whisper-turbo-compact' : 'whisper-small';
     if (kind === 'text') return !dev.gpu ? '' : dev.mobile || dev.mem <= 4 ? 'Qwen3.5-0.8B-q4f16_1-MLC' : 'Qwen3.5-2B-q4f16_1-MLC';
-    return dev.gpu ? 'sd-turbo' : '';
+    return dev.gpu && bigEnough() ? 'sd-turbo' : '';
   }
   const fmtMB = (mb) => (mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.round(mb)} MB`);
 
   /* ------------------------------------------------------------ what is downloaded */
   const inst = { speech: {}, text: {}, image: {} };
+  const part = { speech: {}, image: {} };      // bytes of unfinished downloads, per model
+  let unused = { names: [], bytes: 0 };          // model files nothing uses any more
   const SUFFIX = { fp32: '', fp16: '_fp16', q8: '_quantized', int8: '_int8', uint8: '_uint8', q4: '_q4', q4f16: '_q4f16', bnb4: '_bnb4' };
-  const SD_URLS = ['text_encoder', 'unet', 'vae_decoder'].map((p) => `https://huggingface.co/schmuell/sd-turbo-ort-web/resolve/main/${p}/model.onnx`);
   let storeMod = null;
   const store = () => storeMod || (storeMod = import(new URL('ai-store.js', location.href).href));
-  const speechUrls = (m) => Object.entries(m.dtype()).map(([f, d]) => `https://huggingface.co/${m.repo}/resolve/main/onnx/${f}${SUFFIX[d]}.onnx`);
+  // File addresses come from ai-store.js, which pins the Hugging Face revisions.
+  const sdUrls = (S) => ['text_encoder', 'unet', 'vae_decoder'].map((p) => S.hf('schmuell/sd-turbo-ort-web', `${p}/model.onnx`));
+  const speechUrls = (S, m) => Object.entries(m.dtype()).map(([f, d]) => S.hf(m.repo, `onnx/${f}${SUFFIX[d]}.onnx`));
+  const urlsOf = (S, kind, m) => (kind === 'speech' ? speechUrls(S, m) : sdUrls(S));
   let webllmMod = null;
   const webllm = () => webllmMod || (webllmMod = import(WEBLLM).catch((e) => { webllmMod = null; throw e; }));
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
   async function refreshInstalled() {
     await devReady;
     try {
       const S = await store();
-      for (const m of SPEECH) inst.speech[m.id] = (await Promise.all(speechUrls(m).map(S.has))).every(Boolean);
-      inst.image['sd-turbo'] = (await Promise.all(SD_URLS.map(S.has))).every(Boolean);
+      for (const kind of ['speech', 'image']) for (const m of KINDS[kind]) {
+        const urls = urlsOf(S, kind, m);
+        inst[kind][m.id] = (await Promise.all(urls.map(S.has))).every(Boolean);
+        part[kind][m.id] = inst[kind][m.id] ? 0 : sum(await Promise.all(urls.map(S.partial)));
+      }
+      unused = await S.leftovers();
     } catch { /* no private file system here */ }
     if (dev.gpu) {
       try { const W = await webllm(); for (const m of TEXT) inst.text[m.id] = await W.hasModelInCache(m.id); }
@@ -97,18 +112,25 @@
     }
   }
   async function deleteModel(kind, m) {
-    if (kind === 'speech') {
-      if (eng.speechKey.startsWith(m.id)) { await eng.speech?.call('unload').catch(() => {}); eng.speechKey = ''; }
-      const S = await store(); for (const u of speechUrls(m)) await S.remove(u);
-    } else if (kind === 'text') {
-      if (eng.textId === m.id) { await eng.text?.unload().catch(() => {}); eng.textId = ''; }
+    if (kind === 'text') {
+      if (eng.textId === m.id || eng.textLoadingId === m.id) unloadKind('text');
       const W = await webllm(); await W.deleteModelAllInfoInCache(m.id);
     } else {
-      await eng.image?.call('unload').catch(() => {}); eng.imageReady = false;
-      const S = await store(); for (const u of SD_URLS) await S.remove(u);
+      // Stop the helper first: it may be using (or still downloading) these files.
+      if (kind === 'image' || eng.speechKey.split('|')[0] === m.id || eng.speechLoadingKey.split('|')[0] === m.id) unloadKind(kind);
+      const S = await store();
+      // Speech models can share a file (the same repository): keep files another downloaded model uses.
+      const keep = new Set(KINDS[kind].filter((x) => x !== m && inst[kind][x.id]).flatMap((x) => urlsOf(S, kind, x)));
+      for (const u of urlsOf(S, kind, m)) if (!keep.has(u)) await S.remove(u);
+      part[kind][m.id] = 0;
     }
     inst[kind][m.id] = false;
     if (cfg[kind] === m.id) { cfg[kind] = ''; saveCfg(); }
+  }
+  async function deleteUnused() {
+    const S = await store();
+    await S.removeNames(unused.names);
+    unused = { names: [], bytes: 0 };
   }
 
   /* ------------------------------------------------------------ progress */
@@ -144,18 +166,22 @@
   function rpc(url) {
     const w = new Worker(new URL(url, location.href), { type: 'module' });
     let seq = 0; const pend = new Map();
-    const fail = (msg) => { for (const p of pend.values()) p.reject(new Error(msg)); pend.clear(); };
+    const fail = (msg, name) => { for (const p of pend.values()) p.reject(Object.assign(new Error(msg), name ? { name } : {})); pend.clear(); };
     w.onmessage = ({ data }) => {
       const p = pend.get(data.id); if (!p) return;
       if (data.type === 'progress') { p.onProgress?.(data); return; }
       pend.delete(data.id);
       if (data.type === 'error') p.reject(new Error(data.error)); else p.resolve(data.result);
     };
-    w.onerror = (e) => { e.preventDefault?.(); fail(e.message || 'The AI helper stopped. Check the connection for the first download, then try again.'); };
+    // A helper that crashed (out of memory, a failed import) would never answer again: mark it dead so
+    // the next ensure…() starts a fresh one, instead of every later call waiting for its timeout.
+    w.onerror = (e) => { e.preventDefault?.(); api.dead = true; w.terminate(); fail(e.message || 'The AI helper stopped. Check the connection for the first download, then try again.'); };
     const api = {
       dead: false,
       /** timeoutMs: if the graphics chip stops answering, give up and restart the helper next time. */
       call(type, payload = {}, onProgress, transfer, timeoutMs = 0) {
+        // A stopped helper never answers: say so at once instead of waiting for the timeout.
+        if (api.dead) return Promise.reject(new Error('The AI helper was stopped. Try again.'));
         const id = ++seq;
         return new Promise((resolve, reject) => {
           let timer = 0;
@@ -166,14 +192,52 @@
           w.postMessage({ id, type, ...payload }, transfer || []);
         });
       },
-      terminate() { api.dead = true; w.terminate(); fail('Stopped'); },
+      terminate() { api.dead = true; w.terminate(); fail('Stopped', 'AbortError'); },
     };
     return api;
   }
+  const stopped = () => Object.assign(new Error('Stopped'), { name: 'AbortError' });
+  const isAbort = (e) => e?.name === 'AbortError';
   const STUCK = 'The graphics chip stopped responding, so this was cancelled. Try a shorter text or a smaller model in Models & settings. If AI keeps getting stuck, restart the browser.';
   class NeedSetup extends Error { constructor(kind) { super(`${KIND_NAME[kind]} needs a one-time model download.`); this.kind = kind; this.name = 'NeedSetup'; } }
-  const eng = { speech: null, speechKey: '', speechLoading: null, text: null, textId: '', textLoading: null, image: null, imageReady: false, imageLoading: null };
+  const eng = { speech: null, speechKey: '', speechLoading: null, speechLoadingKey: '', text: null, textId: '', textLoading: null, textLoadingId: '', textWorker: null, textCancel: null, image: null, imageReady: false, imageLoading: null };
+  const cancelled = { speech: false, text: false, image: false };
   function persist() { navigator.storage?.persist?.().catch(() => {}); }
+
+  /* Models take a lot of memory (speech about 1.6 GB, text up to 2.4 GB, pictures 2.5 GB), so a
+     model that has not been used for IDLE_MIN minutes is unloaded; it loads again (from this
+     device, in seconds) the next time it is needed. */
+  const IDLE_MIN = 10;
+  const lastUse = { speech: 0, text: 0, image: 0 }, inUse = { speech: 0, text: 0, image: 0 };
+  async function using(kind, fn) {
+    inUse[kind]++; lastUse[kind] = Date.now();
+    try { return await fn(); } finally { inUse[kind]--; lastUse[kind] = Date.now(); }
+  }
+  /** Stops a model's helper, which frees all of its memory (and stops a download it is making). */
+  function unloadKind(kind) {
+    if (kind === 'speech') { eng.speech?.terminate(); Object.assign(eng, { speech: null, speechKey: '' }); }
+    else if (kind === 'text') { eng.textCancel?.(); resetText(); }
+    else { eng.image?.terminate(); Object.assign(eng, { image: null, imageReady: false }); }
+  }
+  setInterval(() => {
+    const now = Date.now();
+    const loaded = { speech: !!eng.speechKey, text: !!eng.textId, image: eng.imageReady };
+    for (const kind of Object.keys(loaded)) {
+      if (!loaded[kind] || inUse[kind] || prog[kind] || now - lastUse[kind] < IDLE_MIN * 60000) continue;
+      if (kind === 'speech' && live.size) continue;   // dictation is running
+      unloadKind(kind);
+    }
+  }, 60000);
+
+  /** Stops a model download; the part that arrived is kept, so Download continues from there. */
+  async function cancelDownload(kind) {
+    cancelled[kind] = true;
+    if (kind === 'text') { unloadKind('text'); return; }
+    const w = kind === 'speech' ? eng.speech : eng.image;
+    // The helper stops the download itself (so the file stays usable); stopping the helper is the fallback.
+    await Promise.race([w?.call('cancel'), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
+    if ((kind === 'speech' ? eng.speechLoading : eng.imageLoading)) setTimeout(() => { if (prog[kind]) unloadKind(kind); }, 3000);
+  }
   /** Before a download: is there room in this browser's storage for the model? */
   async function roomFor(kind, m) {
     if (!inst[kind][m.id]) await refreshInstalled().catch(() => {});
@@ -184,155 +248,221 @@
     if (free < m.mb * 1e6 * 1.05) throw new Error(`Not enough storage for ${m.name}: it needs ${fmtMB(m.mb)}, and this browser allows PaperDesk ${fmtMB(Math.max(0, free) / 1e6)} more. Delete a model you don't use in Models & settings, or free up disk space.`);
   }
 
+  /* Each ensure… loads the chosen model (downloading it the first time) and returns it.
+     A load of another model that is still running (the choice changed meanwhile) is waited
+     for first, so the model reported ready is always the one that was loaded. */
   async function ensureSpeech() {
     await devReady;
     const m = modelOf('speech'); if (!m) throw new NeedSetup('speech');
     const device = m.gpu && dev.gpu ? 'webgpu' : 'wasm', key = `${m.id}|${device}`;
     if (eng.speech?.dead) { eng.speech = null; eng.speechKey = ''; }
-    if (eng.speechKey === key) return;
-    if (eng.speechLoading) return eng.speechLoading;
+    if (eng.speechKey === key) return m;
+    if (eng.speechLoading) {
+      if (eng.speechLoadingKey === key) { await eng.speechLoading; return m; }
+      await eng.speechLoading.catch(() => {}); return ensureSpeech();
+    }
     setProg('speech', { text: 'Starting the speech model' });
+    cancelled.speech = false; eng.speechLoadingKey = key;
     eng.speechLoading = (async () => {
       await roomFor('speech', m); persist();
       eng.speech = eng.speech || rpc('ai-asr-worker.js');
       await eng.speech.call('load', { model: m.repo, dtype: m.dtype(), device, approxBytes: m.mb * 1e6 }, (p) => setProg('speech', p));
     })()
-      .then(() => { eng.speechKey = key; inst.speech[m.id] = true; })
-      .catch((e) => { eng.speech?.terminate(); eng.speech = null; throw e; })
-      .finally(() => { eng.speechLoading = null; setProg('speech', null); });
-    return eng.speechLoading;
+      .then(() => { eng.speechKey = key; inst.speech[m.id] = true; part.speech[m.id] = 0; lastUse.speech = Date.now(); })
+      .catch((e) => { eng.speech?.terminate(); eng.speech = null; eng.speechKey = ''; throw e; })
+      .finally(() => { eng.speechLoading = null; eng.speechLoadingKey = ''; setProg('speech', null); });
+    await eng.speechLoading;
+    return m;
   }
   async function ensureText() {
     await devReady;
     const m = modelOf('text'); if (!m) throw new NeedSetup('text');
     if (!dev.gpu) throw new Error('Writing help needs WebGPU (Chrome, Edge, or Safari 26 and later).');
     if (eng.text && eng.textId === m.id) return eng.text;
-    if (eng.textLoading) return eng.textLoading;
+    if (eng.textLoading) {
+      if (eng.textLoadingId === m.id) return eng.textLoading;
+      await eng.textLoading.catch(() => {}); return ensureText();
+    }
     setProg('text', { text: 'Starting the language model' });
+    cancelled.text = false; eng.textLoadingId = m.id;
+    // WebLLM has no way to stop a load, so Cancel stops its helper and this promise gives up.
+    const cancel = new Promise((_, rej) => { eng.textCancel = () => rej(stopped()); });
+    cancel.catch(() => {});
     eng.textLoading = (async () => {
       await roomFor('text', m); persist();
       const W = await webllm();
       const cb = (r) => setProg('text', { pct: r.progress, text: /fetch|download|param/i.test(r.text || '') ? 'Downloading the language model' : 'Preparing the language model' });
-      if (!eng.text) { eng.textWorker = new Worker(new URL('ai-llm-worker.js', location.href), { type: 'module' }); eng.text = await W.CreateWebWorkerMLCEngine(eng.textWorker, m.id, { initProgressCallback: cb }); }
-      else { eng.text.setInitProgressCallback?.(cb); await eng.text.reload(m.id); }
-      eng.textId = m.id; inst.text[m.id] = true;
+      try {
+        if (!eng.text) { eng.textWorker = new Worker(new URL('ai-llm-worker.js', location.href), { type: 'module' }); eng.text = await Promise.race([W.CreateWebWorkerMLCEngine(eng.textWorker, m.id, { initProgressCallback: cb }), cancel]); }
+        else { eng.text.setInitProgressCallback?.(cb); await Promise.race([eng.text.reload(m.id), cancel]); }
+      } catch (e) { resetText(); throw e; }   // a failed load must not leave its helper running
+      eng.textId = m.id; inst.text[m.id] = true; lastUse.text = Date.now();
       return eng.text;
-    })().finally(() => { eng.textLoading = null; setProg('text', null); });
+    })().finally(() => { eng.textLoading = null; eng.textLoadingId = ''; eng.textCancel = null; setProg('text', null); });
     return eng.textLoading;
   }
   async function ensureImage() {
     await devReady;
-    if (!modelOf('image')) throw new NeedSetup('image');
+    const m = modelOf('image'); if (!m) throw new NeedSetup('image');
     if (!dev.gpu) throw new Error('Pictures need WebGPU (Chrome, Edge, or Safari 26 and later).');
+    if (!usable(m)) throw new Error('The picture model needs a computer with 8 GB of memory or more: on this device it would crash the tab.');
     if (eng.image?.dead) { eng.image = null; eng.imageReady = false; }
-    if (eng.imageReady) return;
-    if (eng.imageLoading) return eng.imageLoading;
-    setProg('image', { text: 'Starting the picture model' });
-    eng.imageLoading = (async () => {
-      await roomFor('image', IMAGE[0]); persist();
-      eng.image = eng.image || rpc('ai-image-worker.js');
-      await eng.image.call('load', {}, (p) => setProg('image', p));
-    })()
-      .then(() => { eng.imageReady = true; inst.image['sd-turbo'] = true; })
-      .catch((e) => { eng.image?.terminate(); eng.image = null; throw e; })
-      .finally(() => { eng.imageLoading = null; setProg('image', null); });
-    return eng.imageLoading;
+    if (eng.imageReady) return m;
+    if (!eng.imageLoading) {
+      setProg('image', { text: 'Starting the picture model' });
+      cancelled.image = false;
+      eng.imageLoading = (async () => {
+        await roomFor('image', m); persist();
+        eng.image = eng.image || rpc('ai-image-worker.js');
+        await eng.image.call('load', {}, (p) => setProg('image', p));
+      })()
+        .then(() => { eng.imageReady = true; inst.image[m.id] = true; part.image[m.id] = 0; lastUse.image = Date.now(); })
+        .catch((e) => { eng.image?.terminate(); eng.image = null; throw e; })
+        .finally(() => { eng.imageLoading = null; setProg('image', null); });
+    }
+    await eng.imageLoading;
+    return m;
   }
 
-  /* ------------------------------------------------------------ cloud model (Claude) */
-  const ANTHROPIC_SDK = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.17.0/+esm';
-  let sdkMod = null;
+  /* ------------------------------------------------------------ cloud model */
+  // the official SDK, bundled into one browser module by tools/vendor.mjs
+  const ANTHROPIC_SDK = new URL('vendor/anthropic-sdk@1.17.0/anthropic-sdk.mjs', location.href).href;
+  let sdkMod = null, claudeClient = null, claudeKey = '';
   const anthropicSdk = () => sdkMod || (sdkMod = import(ANTHROPIC_SDK).catch((e) => { sdkMod = null; throw e; }));
-  /** Structured outputs need additionalProperties: false on every object and no length limits on arrays. */
-  function strictSchema(s) {
-    if (Array.isArray(s)) return s.map(strictSchema);
-    if (!s || typeof s !== 'object') return s;
-    const o = {};
-    for (const [k, v] of Object.entries(s)) if (!['minItems', 'maxItems', 'minLength', 'maxLength', 'minimum', 'maximum'].includes(k)) o[k] = k === 'properties' ? Object.fromEntries(Object.entries(v).map(([pk, pv]) => [pk, strictSchema(pv)])) : strictSchema(v);
-    if (o.type === 'object') o.additionalProperties = false;
-    return o;
+  /** The Anthropic client, made once per key. */
+  async function claude() {
+    const { default: Anthropic } = await anthropicSdk();
+    if (!claudeClient || claudeKey !== cloud.key) { claudeClient = new Anthropic({ apiKey: cloud.key, dangerouslyAllowBrowser: true }); claudeKey = cloud.key; }
+    return { client: claudeClient, Anthropic };
   }
-  /** Streams a chat from an OpenAI-compatible /chat/completions endpoint. */
-  async function openaiChat(messages, { schema = null, maxTokens = 700, temperature = 0.4, onText } = {}) {
-    const url = cloud.baseUrl.replace(/\/+$/, '') + '/chat/completions';
-    const ctl = new AbortController();
-    const body = { model: cloud.oaModel, messages, stream: true, max_tokens: maxTokens, temperature,
-      ...(schema ? { response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema: strictSchema(schema) } } } : {}) };
-    let res;
-    try {
-      res = await fetch(url, { method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json', ...(cloud.oaKey ? { Authorization: 'Bearer ' + cloud.oaKey } : {}) }, body: JSON.stringify(body) });
-    } catch (e) { throw new Error('Could not reach ' + cloud.baseUrl + '. Check the address and your connection.'); }
-    if (!res.ok) {
-      const t = await res.text().catch(() => '');
-      if (res.status === 401 || res.status === 403) throw new Error('The provider rejected the API key.');
-      if (res.status === 429) throw new Error('The provider is rate limiting this key. Wait a moment and try again.');
-      throw new Error(`Provider error ${res.status}: ${t.slice(0, 200)}`);
-    }
-    const reader = res.body.getReader(); const dec = new TextDecoder();
-    let out = '', buf = '';
-    for (;;) {
-      if (st.stop) { ctl.abort(); st.stop = false; throw Object.assign(new Error('Stopped'), { name: 'AbortError' }); }
-      const { done, value } = await reader.read(); if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
-        if (!line.startsWith('data:')) continue;
-        const data = line.slice(5).trim(); if (data === '[DONE]') continue;
-        try { const d = JSON.parse(data).choices?.[0]?.delta?.content; if (d) { out += d; onText?.(out); } } catch { /* partial line */ }
-      }
-    }
+  const CUT_OFF = 'The answer was cut off at the length limit before it was complete. Try a shorter request, or a note with less text.';
+  /** Both providers and the on-device model: an answer that hit the length limit. JSON that cannot
+      be read is an error; text is kept, with a warning that it may be incomplete. */
+  function finishAnswer(out, cut, schema) {
+    if (!cut) return out;
+    if (schema ? !R.parseJSON(out) : !out.trim()) throw new Error(CUT_OFF);
+    toast('The answer was cut off at the length limit, so it may be incomplete');
     return out;
   }
-  const cloudChat = (messages, o) => (cloud.provider === 'openai' ? openaiChat(messages, o) : claudeChat(messages, o));
-  async function claudeChat(messages, { schema = null, maxTokens = 700, onText } = {}) {
-    const { default: Anthropic } = await anthropicSdk();
-    const client = new Anthropic({ apiKey: cloud.key, dangerouslyAllowBrowser: true });
+  /** Keeps what the current request sends to the cloud, so the AI panel can show it. */
+  function noteSent(messages) {
+    const text = messages.map((m) => `${m.role === 'system' ? 'Instructions' : m.role === 'user' ? 'Request' : 'Earlier answer'}:\n${m.content}`).join('\n\n');
+    const prev = st.sent || { chars: 0, text: '' };
+    st.sent = { to: cloudName(), chars: prev.chars + text.length, text: `${prev.text ? `${prev.text}\n\n———\n\n` : ''}${text}`.slice(-40000) };
+  }
+  const isLocalHost = (u) => {
+    try { const h = new URL(u).hostname; return h === 'localhost' || h === '[::1]' || /^127\./.test(h) || /^(10|192\.168)\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h.endsWith('.local'); }
+    catch { return false; }
+  };
+  /** Why a model server could not be reached, with the usual fixes for Ollama and LM Studio. */
+  function unreachable() {
+    const base = `Could not reach ${cloud.baseUrl}.`;
+    if (!isLocalHost(cloud.baseUrl)) return `${base} Check the address and your connection.`;
+    return `${base} Check that the model server is running. Ollama answers only the web pages it allows: start it with the setting OLLAMA_ORIGINS=${location.origin} (or *). In LM Studio, turn on CORS in the server settings. Chrome may also ask whether this site may use devices on your local network: allow it (site settings → Local network access).`;
+  }
+  /** Streams a chat from an OpenAI-compatible /chat/completions endpoint. */
+  async function openaiChat(messages, { schema = null, maxTokens = 700, temperature = 0.4, onText, signal } = {}) {
+    const url = cloud.baseUrl.replace(/\/+$/, '') + '/chat/completions';
+    let host;
+    try { host = new URL(url).hostname; } catch { throw new Error('The cloud model address is not valid. Check it in AI settings → Cloud model.'); }
+    // api.openai.com: current models take max_completion_tokens (reasoning counts toward it) and reject temperature.
+    const official = /(^|\.)api\.openai\.com$/i.test(host);
+    const body = { model: cloud.oaModel, messages, stream: true,
+      ...(official ? { max_completion_tokens: Math.max(4000, maxTokens * 4) } : { max_tokens: maxTokens, temperature }),
+      ...(schema ? { response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema: R.openaiStrict(schema) } } } : {}) };
+    let res;
+    try {
+      res = await fetch(url, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', ...(cloud.oaKey ? { Authorization: 'Bearer ' + cloud.oaKey } : {}) }, body: JSON.stringify(body) });
+    } catch (e) { if (signal?.aborted) throw stopped(); throw new Error(unreachable()); }
+    if (!res.ok) {
+      const t = await res.text().catch(() => '');
+      let msg = t; try { const j = JSON.parse(t); msg = j.error?.message || j.message || t; } catch { /* not JSON */ }
+      if (res.status === 401 || res.status === 403) throw new Error('The provider rejected the API key.');
+      if (res.status === 429) throw new Error('The provider is rate limiting this key. Wait a moment and try again.');
+      if (res.status === 404) throw new Error(`The provider answered "not found" (404). Check the address and the model name ("${cloud.oaModel}").`);
+      throw new Error(`Provider error ${res.status}: ${String(msg).slice(0, 200)}`);
+    }
+    const reader = res.body.getReader(), dec = new TextDecoder(), sse = R.sseParser();
+    let out = '', finish = null;
+    const take = (events) => {
+      for (const ev of events) {
+        const c = R.openaiChunk(ev.data);
+        if (c.error) throw new Error(`The provider stopped with an error: ${c.error}`);
+        if (c.text) { out += c.text; onText?.(out); }
+        if (c.finish) finish = c.finish;
+      }
+    };
+    try {
+      for (;;) { const { done, value } = await reader.read(); if (done) break; take(sse.push(dec.decode(value, { stream: true }))); }
+      take(sse.push(dec.decode())); take(sse.end());   // the last line may have no newline after it
+    } catch (e) { if (signal?.aborted || isAbort(e)) throw stopped(); throw e; }
+    out = finishAnswer(out, finish === 'length', schema);
+    if (schema) { try { return JSON.stringify(R.dropNulls(JSON.parse(out))); } catch { /* not complete JSON: hand it back as is */ } }
+    return out;
+  }
+  function cloudChat(messages, o = {}) {
+    if (o.signal && o.signal === st.ctl?.signal) noteSent(messages);
+    return cloud.provider === 'openai' ? openaiChat(messages, o) : claudeChat(messages, o);
+  }
+  async function claudeChat(messages, { schema = null, maxTokens = 700, onText, signal } = {}) {
+    const { client, Anthropic } = await claude();
     const system = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
     const params = {
       model: cloud.model,
-      // Thinking is always on and counts toward max_tokens, so leave plenty of room.
+      // Thinking is always on (adaptive) and counts toward max_tokens, so leave plenty of room.
       max_tokens: Math.max(16000, maxTokens * 4),
       ...(system ? { system } : {}),
       messages: messages.filter((m) => m.role !== 'system').map((m) => ({ role: m.role, content: m.content })),
-      output_config: { effort: cloud.effort, ...(schema ? { format: { type: 'json_schema', schema: strictSchema(schema) } } : {}) },
+      output_config: { effort: cloud.effort, ...(schema ? { format: { type: 'json_schema', schema: R.strictSchema(schema) } } : {}) },
       // If a safety classifier declines, the API retries on a suitable fallback model in the same call
       // (Opus and Sonnet; Haiku has no server-side fallback).
       ...(/haiku/.test(cloud.model) ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
     };
-    let out = '';
-    const stream = client.beta.messages.stream(params);
-    stream.on('text', (delta) => {
-      out += delta; onText?.(out);
-      if (st.stop) stream.abort();
-    });
-    let msg;
-    try { msg = await stream.finalMessage(); }
-    catch (e) {
-      if (st.stop || e instanceof Anthropic.APIUserAbortError) { st.stop = false; throw Object.assign(new Error('Stopped'), { name: 'AbortError' }); }
+    let out = '', msg;
+    try {
+      // The signal ends the request at once when Stop is pressed, even while Claude is still thinking.
+      const stream = client.beta.messages.stream(params, { signal });
+      stream.on('text', (delta) => { out += delta; onText?.(out); });
+      msg = await stream.finalMessage();
+    } catch (e) {
+      if (signal?.aborted || e instanceof Anthropic.APIUserAbortError) throw stopped();
       if (e instanceof Anthropic.AuthenticationError) throw new Error('Claude rejected the API key. Check it in AI settings → Cloud model.');
       if (e instanceof Anthropic.PermissionDeniedError) throw new Error('This API key is not allowed to use ' + cloud.model + '.');
       if (e instanceof Anthropic.RateLimitError) throw new Error('Claude is rate limiting this key. Wait a moment and try again.');
       if (e instanceof Anthropic.BadRequestError) throw new Error('Claude could not take this request: ' + e.message);
       if (e instanceof Anthropic.APIConnectionError) throw new Error('Could not reach Claude. Check your connection.');
-      if (e instanceof Anthropic.APIError) throw new Error(`Claude error ${e.status ?? ''}: ${e.message}`);
+      if (e instanceof Anthropic.APIError) throw new Error(e.status === 529 ? 'Claude is overloaded right now. Try again in a moment.' : `Claude error ${e.status ?? ''}: ${e.message}`);
       throw e;
     }
     if (msg.stop_reason === 'refusal') throw new Error('Claude declined this request.');
     if (!out) out = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-    return out;
+    return finishAnswer(out, msg.stop_reason === 'max_tokens' || msg.stop_reason === 'model_context_window_exceeded', schema);
   }
 
-  let useGrammar = true;
-  /** Chat with the language model. Streams through onText; schema gives JSON. */
-  async function chat(messages, { schema = null, maxTokens = 700, temperature = 0.4, onText, penalty = 0 } = {}) {
-    if (cloudOn()) return cloudChat(messages, { schema, maxTokens, onText });
+  /* ------------------------------------------------------------ chat */
+  let grammarFails = 0;   // the JSON grammar is set aside only after it failed 3 times in a row
+  let textQueue = Promise.resolve();
+  /** The on-device model answers one request at a time: later ones (such as a quiet title) wait their turn. */
+  function oneAtATime(fn) { const p = textQueue.then(fn, fn); textQueue = p.catch(() => {}); return p; }
+  /**
+   * Chat with the language model: the cloud model when it is on (unless local), else the one on
+   * this device. Streams through onText; schema gives JSON; signal (from the AI panel's run)
+   * stops the request at once.
+   */
+  async function chat(messages, { schema = null, maxTokens = 700, temperature = 0.4, onText, penalty = 0, signal, local = false } = {}) {
+    if (signal?.aborted) throw stopped();
+    if (cloudOn() && !local) return cloudChat(messages, { schema, maxTokens, temperature, onText, signal });
+    return using('text', () => oneAtATime(() => localChat(messages, { schema, maxTokens, temperature, onText, penalty, signal })));
+  }
+  async function localChat(messages, { schema, maxTokens, temperature, onText, penalty, signal }) {
+    if (signal?.aborted) throw stopped();
     const e = await ensureText();
+    const grammar = !!schema && grammarFails < 3;
     const req = { messages, stream: true, max_tokens: maxTokens, temperature, top_p: 0.9, extra_body: { enable_thinking: false } };
     // Lists: a mild penalty keeps small models from repeating items.
     if (penalty) { req.presence_penalty = penalty; req.frequency_penalty = penalty / 2; }
     // JSON answers follow a grammar for compact JSON (no indentation tokens, so they arrive sooner).
-    if (schema) req.response_format = useGrammar ? { type: 'grammar', grammar: R.schemaToGrammar(schema) } : { type: 'json_object', schema: JSON.stringify(schema) };
+    if (schema) req.response_format = grammar ? { type: 'grammar', grammar: R.schemaToGrammar(schema) } : { type: 'json_object', schema: JSON.stringify(schema) };
     // Watchdog: if the graphics chip stops answering, cancel and start a fresh engine next time.
     let timer = 0, onStuck;
     const stuck = new Promise((_, rej) => { onStuck = rej; });
@@ -340,12 +470,15 @@
     const arm = (ms) => { clearTimeout(timer); timer = setTimeout(() => { resetText(); onStuck(new Error(STUCK)); }, ms); };
     arm(45000 + messages.reduce((n, x) => n + x.content.length, 0) * 30);
     const race = (p) => Promise.race([p, stuck]);
-    let out = '', chunks;
+    const onAbort = () => { e.interruptGenerate(); };
+    signal?.addEventListener('abort', onAbort);
+    let out = '', chunks, finish = null;
     try {
-      try { chunks = await race(e.chat.completions.create(req)); }
+      try { chunks = await race(e.chat.completions.create(req)); if (grammar) grammarFails = 0; }
       catch (err) {
-        if (!schema || !useGrammar || err.message === STUCK) throw err;
-        useGrammar = false; req.response_format = { type: 'json_object', schema: JSON.stringify(schema) };
+        // This request goes on without the grammar; only repeated failures turn it off for the session.
+        if (!grammar || err.message === STUCK || signal?.aborted) throw err;
+        grammarFails++; req.response_format = { type: 'json_object', schema: JSON.stringify(schema) };
         chunks = await race(e.chat.completions.create(req));
       }
       const it = chunks[Symbol.asyncIterator]();
@@ -353,17 +486,19 @@
         const { value: ch, done } = await race(it.next());
         if (done) break;
         arm(30000);
+        if (signal?.aborted) break;
         const d = ch.choices?.[0]?.delta?.content || '';
+        if (ch.choices?.[0]?.finish_reason) finish = ch.choices[0].finish_reason;
         if (d) { out += d; onText?.(R.stripThink(out)); }
-        if (st.stop) { st.stop = false; await e.interruptGenerate(); throw Object.assign(new Error('Stopped'), { name: 'AbortError' }); }
         // Small models sometimes loop, repeating the same lines: stop there and keep what came before.
         if (out.length > 500 && out.length % 40 < d.length) {
           const tail = out.slice(-140);
           if (out.slice(0, -140).includes(tail)) { await e.interruptGenerate(); out = out.slice(0, out.length - 140); break; }
         }
       }
-    } finally { clearTimeout(timer); }
-    return out;
+      if (signal?.aborted) throw stopped();
+    } finally { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); }
+    return finishAnswer(out, finish === 'length', schema);
   }
   function resetText() {
     try { eng.textWorker?.terminate(); } catch { /* gone */ }
@@ -391,11 +526,34 @@
     const parts = [n.title && `Title: ${n.title}`, n.body && n.body.trim(), (n.tasks || []).map((t) => `- [${t.done ? 'x' : ' '}] ${t.title}`).join('\n'), n.url && !/^data:/.test(n.url) ? n.url : '', n.meta?.chart ? `Chart data:\n${R.chartToCSV(n.meta.chart)}` : '', n.meta?.text ? `Text inside the file:\n${n.meta.text}` : ''];
     return parts.filter(Boolean).join('\n').slice(0, max);
   }
-  function notesText(notes, max = 4500) {
-    let out = '';
-    for (const n of notes) { const t = noteText(n, 1500); if (!t) continue; const add = `### ${A.TYPES[n.type]?.label || 'Note'}\n${t}\n\n`; if (out.length + add.length > max) break; out += add; }
-    return out.trim();
+  /**
+   * How much note text one request may carry: the small on-device models read about 4,500
+   * characters well; cloud models read far more (a model on this computer through an
+   * OpenAI-compatible server often has a small context, so it gets less).
+   */
+  function budget() {
+    if (!cloudOn()) return { budget: 4500, perNote: 1500 };
+    if (cloud.provider === 'claude') return { budget: 60000, perNote: 8000 };
+    return isLocalHost(cloud.baseUrl) ? { budget: 10000, perNote: 2500 } : { budget: 30000, perNote: 5000 };
   }
+  const DATE_HINT = /\b\d{1,2}[./-]\d{1,2}|\b\d{4}-\d{2}-\d{2}|\b\d{1,2}:\d{2}\b|\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b|\b(today|tomorrow|tonight|next week|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|αύριο|σήμερα|δευτέρα|τρίτη|τετάρτη|πέμπτη|παρασκευή|σάββατο|κυριακή/i;
+  /**
+   * The text of several notes for a desk-wide action, the most useful notes first: for "tasks",
+   * notes with open tasks; for "dates", notes that mention dates or times; otherwise (and as a
+   * tie-break) the most recently changed. Returns { text, used, total }.
+   */
+  function notesText(notes, focus = '') {
+    const { budget: b, perNote } = budget();
+    const items = notes.map((n) => {
+      const text = noteText(n, perNote);
+      let score = (n.updatedAt || n.refreshedAt || n.createdAt || 0) / 1e13;   // < 1: recency only breaks ties
+      if (focus === 'tasks') score += (n.tasks || []).filter((t) => !t.done).length ? 2 : /(^|\n)\s*[-*•]\s|\[ \]/.test(n.body || '') ? 1 : 0;
+      if (focus === 'dates') score += n.type === 'calendar' || n.type === 'alarm' ? 0 : DATE_HINT.test(text) ? 2 : 0;
+      return { head: `### ${A.TYPES[n.type]?.label || 'Note'}`, text, score };
+    });
+    return R.packNotes(items, { budget: b, perNote });
+  }
+  const usedLine = (p) => (p.used < p.total ? `Read ${p.used} of ${p.total} notes (the most relevant ones that fit).` : `Read all ${p.total} note${p.total === 1 ? '' : 's'}.`);
   const S_STR = { type: 'string' };
   const SCHEMA = {
     kind: { type: 'object', properties: { kind: { type: 'string', enum: ['note', 'checklist', 'chart', 'diagram', 'drawing', 'image', 'model3d', 'reminder'] } }, required: ['kind'] },
@@ -427,7 +585,8 @@
   };
 
   /* ------------------------------------------------------------ the AI panel */
-  const st = { view: 'home', prompt: '', kind: 'auto', at: null, busy: false, stop: false, title: '', out: '', error: '', result: null, notice: '', question: '', askAll: true };
+  // ctl: the AbortController of the request running in the panel (Stop aborts it); sent: what it sent to the cloud.
+  const st = { view: 'home', prompt: '', kind: 'auto', at: null, busy: false, ctl: null, sent: null, title: '', out: '', error: '', result: null, notice: '', question: '', askAll: true };
   let dlg = null;
   function mount() {
     dlg = document.createElement('dialog');
@@ -438,7 +597,7 @@
     dlg.addEventListener('input', onInput);
     dlg.addEventListener('change', onChange);
     dlg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && e.target.id === 'ai-q') { e.preventDefault(); create(); } if (e.key === 'Enter' && e.target.id === 'ai-ask') { e.preventDefault(); askDesk(); } });
-    dlg.addEventListener('cancel', (e) => { if (st.busy) { e.preventDefault(); st.stop = true; } });
+    dlg.addEventListener('cancel', (e) => { if (st.busy) { e.preventDefault(); st.ctl?.abort(); } });
     dlg.addEventListener('mousedown', (e) => { if (e.target === dlg && !st.busy) dlg.close(); });
   }
   function open({ view = 'home', at = null, kind = null } = {}) {
@@ -453,6 +612,8 @@
   }
   const head = (title, back) => `<div class="sd-head">${back ? `<button type="button" class="ib back" data-act="${back}" aria-label="Back">${icon('arrow-l')}</button>` : `<span class="sd-mono" style="--c:var(--accent)">${icon('sparkle')}</span>`}<h2>${esc(title)}</h2><button type="button" class="ib" data-act="close" aria-label="Close">${icon('x')}</button></div>`;
   const CREATE_KINDS = [['auto', 'Auto'], ['note', 'Note'], ['checklist', 'Checklist'], ['chart', 'Chart'], ['diagram', 'Diagram'], ['drawing', 'Drawing'], ['image', 'Picture'], ['model3d', '3D'], ['reminder', 'Reminders']];
+  /** Who made a text result: the cloud model in use, or the model on this device. */
+  const madeBy = () => (cloudOn() ? `Made with ${cloudName()} in the cloud` : 'Made on this device');
   function modelsLine() {
     const bits = ['speech', 'text', 'image'].map((k) => { const m = modelOf(k); return m ? `${KIND_NAME[k]}: ${m.name}` : null; }).filter(Boolean);
     if (cloudOn()) bits.unshift(`Writing: ${cloudName()} (cloud)`);
@@ -461,7 +622,7 @@
   function viewHome() {
     const sel = A.selectedIds().map(findNote).filter(Boolean), scope = sel.length > 1 ? `the ${sel.length} selected notes` : 'this desk';
     const none = !cfg.speech && !cfg.text && !cfg.image && !cloudOn();
-    return head('AI on this device') + `<div class="sd-body">
+    return head(cloudOn() ? 'AI' : 'AI on this device') + `<div class="sd-body">
       ${none ? `<div class="ai-setup">${icon('sparkle', 's20')}<div class="t"><b>Set up once</b><p>Choose which AI models to download. They run on this device, so your notes, recordings and prompts stay private, and AI keeps working offline.</p></div><button type="button" class="btn primary" data-act="models">Choose models</button></div>` : ''}
       ${st.notice ? `<p class="sd-warn">${esc(st.notice)}</p>` : ''}
       <label class="sd-field" for="ai-q">Create
@@ -486,10 +647,15 @@
       <p class="sd-note">The most relevant notes are picked and read ${cloudOn() ? 'by ' + esc(cloudName()) + ' in the cloud' : 'on this device'}. The answer lists the notes it used; click one to open it.</p>`}
     </div><div class="sd-foot"><span class="grow"></span><button type="button" class="btn primary" data-act="ask-go">Ask</button></div>`;
   }
+  /** "What was sent": the exact text a cloud request carried, folded away. */
+  const sentHtml = () => (st.sent ? `<details class="ai-sent"><summary>Sent to ${esc(st.sent.to)}: ${st.sent.chars.toLocaleString()} characters</summary><pre>${esc(st.sent.text)}</pre></details>` : '');
   function viewRun() {
+    // The phase line is a polite live region; the streaming text is marked busy, so screen
+    // readers wait for the finished answer instead of reading every word as it arrives.
     return head(st.title || 'Working…') + `<div class="sd-body">
-      <div class="ai-live" id="ai-live">${liveHtml()}</div>
-      <div class="ai-stream" id="ai-stream">${esc(st.out)}</div>
+      <div class="ai-live" id="ai-live" role="status" aria-live="polite">${liveHtml()}</div>
+      <div class="ai-stream" id="ai-stream" aria-live="polite" aria-busy="true" aria-label="Answer so far">${esc(st.out)}</div>
+      <div id="ai-sent">${sentHtml()}</div>
     </div><div class="sd-foot"><span class="grow">${cloudOn() ? `Runs on ${esc(cloudName())} in the cloud.` : 'Runs on this device. The first time, the model downloads once.'}</span><button type="button" class="btn" data-act="stop">Stop</button></div>`;
   }
   function liveHtml() {
@@ -500,17 +666,29 @@
   }
   function updateLive() {
     const el = $('#ai-live', dlg); if (el) el.innerHTML = liveHtml();
-    if (st.view === 'models') for (const k of Object.keys(prog)) { const row = $(`[data-prog="${k}"]`, dlg); if (row) row.innerHTML = prog[k] ? `<span class="ai-phase">${esc(progText(k))}</span>${prog[k].pct != null ? `<span class="sd-progress"><i style="width:${Math.round(prog[k].pct * 100)}%"></i></span>` : ''}` : ''; }
+    if (st.view === 'models') for (const k of Object.keys(prog)) {
+      const row = $(`[data-prog="${k}"]`, dlg); if (!row) continue;
+      row.innerHTML = prog[k] ? `<div class="ai-prog-line"><span class="ai-phase">${esc(progText(k))}</span><button type="button" class="btn ghost sm-off" data-cancel="${k}">Cancel</button></div>${prog[k].pct != null ? `<span class="sd-progress"><i style="width:${Math.round(prog[k].pct * 100)}%"></i></span>` : ''}` : '';
+    }
   }
   function viewResult() {
     const r = st.result;
-    return head(r.title || 'Result', 'home') + `<div class="sd-body">${r.html}</div>
-      <div class="sd-foot"><span class="grow">${esc(r.foot || 'Made on this device. Undo (Ctrl Z) takes it back.')}</span>${(r.actions || []).map((a, i) => `<button type="button" class="btn ${a.primary ? 'primary' : 'ghost'}" data-res="${i}">${esc(a.label)}</button>`).join('')}</div>`;
+    return head(r.title || 'Result', 'home') + `<div class="sd-body">${r.html}${sentHtml()}</div>
+      <div class="sd-foot"><span class="grow">${esc(r.foot || `${madeBy()}. Undo (Ctrl Z) takes it back.`)}</span>${(r.actions || []).map((a, i) => `<button type="button" class="btn ${a.primary ? 'primary' : 'ghost'}" data-res="${i}">${esc(a.label)}</button>`).join('')}</div>`;
   }
   function viewError() {
-    return head('Something went wrong', 'home') + `<div class="sd-body"><p class="sd-err">${esc(st.error)}</p>
-      <p class="sd-note">If a model could not download, check the connection and try again. If the device ran out of memory, choose a smaller model in Models &amp; settings.</p></div>
+    return head('Something went wrong', 'home') + `<div class="sd-body"><p class="sd-err" role="alert">${esc(st.error)}</p>
+      <p class="sd-note">If a model could not download, check the connection and try again. If the device ran out of memory, choose a smaller model in Models &amp; settings.</p>${sentHtml()}</div>
       <div class="sd-foot"><span class="grow"></span><button type="button" class="btn ghost" data-act="models">Models &amp; settings</button><button type="button" class="btn primary" data-act="retry">Try again</button></div>`;
+  }
+  /** Planning a note's work: one place for the checklist and step actions (this module's and ai-tasks.js's). */
+  const planItems = [];
+  function viewPlan() {
+    const n = findNote(st.planId);
+    if (!n) return head('Plan', 'home') + '<div class="sd-body"><p>This note is gone.</p></div>';
+    const items = planFor(n);
+    return head(`Plan: ${n.title || 'note'}`) + `<div class="sd-body"><div class="ai-plan">${items.map((it, i) => `<button type="button" class="ai-plan-item" data-plan="${i}">${icon(it.icon || 'checklist', 's16')}<span><b>${esc(it.label)}</b><small>${esc(it.about || '')}</small></span></button>`).join('')}</div></div>
+      <div class="sd-foot"><span class="grow">${esc(cloudOn() ? `Uses ${cloudName()} in the cloud.` : 'Runs on this device.')}</span></div>`;
   }
   const cloudName = () => (cloud.provider === 'openai' ? `${cloud.oaModel} (${hostOf(cloud.baseUrl)})` : CLOUD_NAMES[cloud.model] || cloud.model);
   const hostOf = (u) => { try { return new URL(u).host; } catch { return u; } };
@@ -520,43 +698,43 @@
   function cloudSection() {
     const oa = cloud.provider === 'openai';
     return `<h3>Cloud model (optional)</h3>
-      <p class="sd-note">Use a cloud model instead of the on-device language model for writing help, checklists, task planning and the other text features. When it is on, the note text for each request is sent to the provider you choose (a model running on your own computer, such as Ollama, keeps it local). Keys stay in this browser only and are never synced or put in backups.</p>
+      <p class="sd-note">Use a cloud model instead of the on-device language model for writing help, checklists, task planning and the other text features. When it is on, the note text for each request is sent to the provider you choose (a model running on your own computer, such as Ollama, keeps it local); the AI panel shows exactly what was sent. Keys stay in this browser only and are never synced or put in backups.</p>
+      <p class="sd-note">Use an API key with a monthly spending limit (set it in your provider's console), so a mistake or a lost key cannot cost much.</p>
       <div class="ai-cloud">
         <label class="sd-check"><input type="checkbox" data-cloud="on" ${cloud.on ? 'checked' : ''}/> <span>Use a cloud model for text</span></label>
         <label class="sd-field">Provider<select class="field" data-cloud="provider"><option value="claude" ${oa ? '' : 'selected'}>Claude (Anthropic)</option><option value="openai" ${oa ? 'selected' : ''}>OpenAI-compatible (OpenAI, OpenRouter, Ollama, LM Studio…)</option></select></label>
         ${oa ? `<label class="sd-field">Address<input class="field" data-cloud="baseUrl" list="ai-oa-presets" value="${esc(cloud.baseUrl)}" placeholder="https://api.openai.com/v1" spellcheck="false"/></label>
           <datalist id="ai-oa-presets">${OA_PRESETS.map(([u, l]) => `<option value="${u}">${l}</option>`).join('')}</datalist>
           <label class="sd-field">Model name<input class="field" data-cloud="oaModel" value="${esc(cloud.oaModel)}" placeholder="the model id your provider lists" spellcheck="false"/></label>
-          <label class="sd-field">API key (not needed for a model on this computer)<input class="field" type="password" data-cloud="oaKey" value="${esc(cloud.oaKey)}" autocomplete="off" spellcheck="false"/></label>`
+          <label class="sd-field">API key (not needed for a model on this computer)<input class="field" type="password" data-cloud="oaKey" value="${esc(cloud.oaKey)}" autocomplete="off" spellcheck="false"/></label>
+          <p class="sd-note">For Ollama, start it with OLLAMA_ORIGINS=${esc(location.origin)} so it answers this page; for LM Studio, turn on CORS in its server settings. Chrome may ask to allow access to your local network.</p>`
         : `<label class="sd-field">API key<input class="field" type="password" data-cloud="key" value="${esc(cloud.key)}" placeholder="sk-ant-…" autocomplete="off" spellcheck="false"/></label>
         <div class="sd-choice"><label class="sd-field">Model<select class="field" data-cloud="model">${Object.entries(CLOUD_NAMES).map(([id, nm]) => `<option value="${id}" ${cloud.model === id ? 'selected' : ''}>${nm}</option>`).join('')}</select></label>
         <label class="sd-field">Effort<select class="field" data-cloud="effort">${[['low', 'Low (fastest)'], ['medium', 'Medium'], ['high', 'High (most careful)']].map(([v, l]) => `<option value="${v}" ${cloud.effort === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`}
-        <div class="sd-choice"><button type="button" class="btn" data-act="cloud-test">Test the connection</button><span class="sd-note ai-inline" id="ai-cloud-status">${esc(cloudStatus())}</span></div>
+        <div class="sd-choice"><button type="button" class="btn" data-act="cloud-test">Test the connection</button><span class="sd-note ai-inline" id="ai-cloud-status" role="status">${esc(cloudStatus())}</span></div>
       </div>`;
   }
   async function testCloud() {
     const el = $('#ai-cloud-status', dlg); if (el) el.textContent = 'Testing…';
     if (!cloudReady()) { if (el) el.textContent = cloud.provider === 'openai' ? 'Enter the address and model name first.' : 'Enter a key first.'; return; }
-    const was = cloud.on; cloud.on = true;
     try { const r = await cloudChat([{ role: 'user', content: 'Reply with the single word: ready' }], { maxTokens: 50 }); if (el) el.textContent = `It works (${cloudName()}: “${r.trim().slice(0, 30)}”).`; }
     catch (e) { if (el) el.textContent = e.message; }
-    finally { cloud.on = was; }
   }
   function viewModels() {
     const gpuLine = !dev.checked ? 'Checking this device…' : dev.gpu ? `WebGPU is available${dev.vendor ? ` (${esc(dev.vendor)} graphics${dev.f16 ? ', 16-bit' : ''})` : ''}: models run on the graphics chip.` : 'This browser has no WebGPU, so only speech to text (Whisper small) can run here. Chrome, Edge and Safari 26 or later have WebGPU.';
     const section = (kind) => `<h3>${esc(KIND_NAME[kind])}</h3>
       ${kind === 'speech' ? `<p class="sd-note">Used for dictation and for transcribing voice memos. Whisper large-v3 turbo is the best version for both English and Greek.</p>` : kind === 'text' ? '<p class="sd-note">Writes and rewrites notes, makes checklists, charts, diagrams, drawings and 3D models, finds dates, and answers questions about your desk.</p>' : '<p class="sd-note">Makes simple pictures from a description (English works best; other languages are translated first when a language model is set up).</p>'}
       <div class="ai-models">${KINDS[kind].map((m) => {
-        const ok = usable(m), on = cfg[kind] === m.id, have = inst[kind][m.id], rec = suggested(kind) === m.id;
+        const ok = usable(m), on = cfg[kind] === m.id, have = inst[kind][m.id], rec = suggested(kind) === m.id, half = !have && part[kind]?.[m.id] > 0;
         return `<div class="ai-model${on ? ' on' : ''}${ok ? '' : ' off'}"><div class="t"><b>${esc(m.name)}${rec ? ' <span class="sd-badge auto">Recommended here</span>' : ''}${on ? ' <span class="sd-badge">In use</span>' : ''}</b><small>${esc(m.about)}</small>
-          <small>${fmtMB(m.mb)} download${have ? ' · downloaded' : ''}${ok ? '' : ' · needs WebGPU' + (m.f16 ? ' with 16-bit support' : '')}</small></div>
-          <div class="acts">${ok ? `${on && have ? '' : `<button type="button" class="btn ${on ? 'primary' : ''}" data-use="${kind}:${m.id}">${have ? 'Use' : on ? 'Download' : 'Use and download'}</button>`}${have ? `<button type="button" class="ib sm" data-del="${kind}:${m.id}" aria-label="Delete ${esc(m.name)}" title="Delete from this device">${icon('trash', 's16')}</button>` : ''}` : ''}</div></div>`;
+          <small>${fmtMB(m.mb)} download${have ? ' · downloaded' : ''}${half ? ` · ${fmtMB(part[kind][m.id] / 1e6)} downloaded so far: Download continues from there` : ''}${ok ? '' : ' · ' + esc(whyNot(m))}</small></div>
+          <div class="acts">${ok ? `${on && have ? '' : `<button type="button" class="btn ${on ? 'primary' : ''}" data-use="${esc(kind)}:${esc(m.id)}">${have ? 'Use' : half ? 'Continue download' : on ? 'Download' : 'Use and download'}</button>`}` : ''}${have || half ? `<button type="button" class="ib sm" data-del="${esc(kind)}:${esc(m.id)}" aria-label="Delete ${esc(m.name)}" title="Delete from this device">${icon('trash', 's16')}</button>` : ''}</div></div>`;
       }).join('')}${cfg[kind] ? `<button type="button" class="btn ghost sm-off" data-off="${kind}">Turn off ${esc(KIND_NAME[kind].toLowerCase())}</button>` : ''}</div>
       <div class="ai-prog" data-prog="${kind}"></div>`;
     return head('AI models and settings', 'home') + `<div class="sd-body">
       ${st.notice ? `<p class="sd-warn">${esc(st.notice)}</p>` : ''}
       <p>${gpuLine}</p>
-      <p class="sd-note">Models download once from Hugging Face (the AI code from jsDelivr) and stay in this browser. After that, AI works offline. Your notes, recordings and prompts never leave this device.</p>
+      <p class="sd-note">Models download once from Hugging Face (the AI code from jsDelivr) and stay in this browser. After that, AI works offline. A model unused for ${IDLE_MIN} minutes is unloaded from memory and loads again from this device when needed. Recordings and pictures never leave this device; ${cloudOn() ? `with the cloud model on, the text of the notes you use with AI is sent to ${esc(cloudName())}.` : 'nor do your notes and prompts, unless you turn on a cloud model below.'}</p>
       ${section('speech')}
       <div class="sd-field">Languages you speak <small>Whisper picks between these for each recording. Choose “Any language” to let it detect from all languages.</small>
         <div class="sd-choice">${[['en', 'English'], ['el', 'Ελληνικά'], ['de', 'Deutsch'], ['fr', 'Français'], ['es', 'Español'], ['it', 'Italiano']].map(([c, l]) => `<label class="sd-check"><input type="checkbox" data-lang="${c}" ${cfg.langs.includes(c) ? 'checked' : ''}/> <span>${l}</span></label>`).join('')}
@@ -564,13 +742,20 @@
       ${section('text')}
       ${cloudSection()}
       ${section('image')}
+      ${unused.bytes > 0 ? `<div class="sd-choice"><span class="sd-note ai-inline">${fmtMB(unused.bytes / 1e6)} of old or unfinished model files that no model uses.</span><button type="button" class="btn ghost" data-act="del-unused">Delete them</button></div>` : ''}
       <p class="sd-note" id="ai-storage"></p>
     </div><div class="sd-foot"><span class="grow">Downloads continue in the background; you can close this.</span><button type="button" class="btn primary" data-act="home">Done</button></div>`;
   }
   function render() {
     if (!dlg) return;
     const box = $('.sd', dlg);
-    box.innerHTML = { home: viewHome, ask: viewAsk, run: viewRun, result: viewResult, error: viewError, models: viewModels }[st.view]();
+    // A redraw (a download finishing, say) must not lose what is being typed: keep the focus and caret.
+    const a = document.activeElement, keep = a && box.contains(a) && (a.dataset.cloud || a.id) ? { sel: a.dataset.cloud ? `[data-cloud="${a.dataset.cloud}"]` : `#${a.id}`, s: a.selectionStart, e: a.selectionEnd, v: a.value } : null;
+    box.innerHTML = { home: viewHome, ask: viewAsk, run: viewRun, result: viewResult, error: viewError, models: viewModels, plan: viewPlan }[st.view]();
+    if (keep) {
+      const el = $(keep.sel, box);
+      if (el) { if ('value' in el && el.value !== keep.v && el.tagName !== 'SELECT') el.value = keep.v; el.focus(); try { if (keep.s != null) el.setSelectionRange(keep.s, keep.e); } catch { /* not a text field */ } }
+    }
     if (st.view === 'models') {
       updateLive();
       navigator.storage?.estimate?.().then((e) => { const el = $('#ai-storage', dlg); if (el && e?.quota) el.textContent = `This browser is using ${fmtMB(e.usage / 1e6)} of the ${fmtMB(e.quota / 1e6)} it allows PaperDesk.`; }).catch(() => {});
@@ -579,14 +764,16 @@
   }
 
   async function onClick(e) {
-    const t = e.target.closest('[data-act],[data-kind],[data-res],[data-use],[data-del],[data-off]');
+    const t = e.target.closest('[data-act],[data-kind],[data-res],[data-use],[data-del],[data-off],[data-cancel],[data-plan]');
     if (!t) return;
     if (t.dataset.kind) { st.kind = t.dataset.kind; $$('[data-kind]', dlg).forEach((b) => b.setAttribute('aria-pressed', b.dataset.kind === st.kind)); return; }
     if (t.dataset.res) { const a = st.result?.actions?.[+t.dataset.res]; if (a) { const keep = await a.run(); if (!keep) dlg.close(); } return; }
+    if (t.dataset.plan) { const n = findNote(st.planId), it = n && planFor(n)[+t.dataset.plan]; if (it) { st.view = 'home'; dlg.close(); setTimeout(() => it.action(), 0); } return; }
     if (t.dataset.use) { const [kind, id] = t.dataset.use.split(':'); cfg[kind] = id; saveCfg(); render(); download(kind); return; }
+    if (t.dataset.cancel) { t.disabled = true; cancelDownload(t.dataset.cancel); return; }
     if (t.dataset.del) {
       const [kind, id] = t.dataset.del.split(':'), m = KINDS[kind].find((x) => x.id === id);
-      if (!(await A.confirmDialog(`Delete ${m.name} from this device?`, `This frees about ${fmtMB(m.mb)}. You can download it again later.`, 'Delete', true))) return open({ view: 'models' });
+      if (!(await A.confirmDialog(`Delete ${m.name} from this device?`, `This frees up to ${fmtMB(m.mb)}. You can download it again later.`, 'Delete', true))) return open({ view: 'models' });
       try { await deleteModel(kind, m); toast(`${m.name} deleted from this device`); } catch (err) { toast(err.message); }
       return open({ view: 'models' });
     }
@@ -596,7 +783,7 @@
       case 'home': st.view = 'home'; st.notice = ''; render(); break;
       case 'models': st.view = 'models'; render(); refreshInstalled().then(() => { if (st.view === 'models') render(); }); break;
       case 'create': create(); break;
-      case 'stop': st.stop = true; break;
+      case 'stop': st.ctl?.abort(); break;
       case 'cloud-test': testCloud(); break;
       case 'retry': if (st.lastTask) run(st.lastTask); break;
       case 'desk-summary': deskSummary(); break;
@@ -605,12 +792,21 @@
       case 'ask': st.view = 'ask'; render(); setTimeout(() => $('#ai-ask', dlg)?.focus(), 20); break;
       case 'ask-go': askDesk(); break;
       case 'dictate': dlg.close(); dictate(); break;
+      case 'del-unused': {
+        const mb = unused.bytes / 1e6;
+        if (!(await A.confirmDialog('Delete unused model files?', `This frees about ${fmtMB(mb)}. They are old versions and unfinished downloads that no model uses.`, 'Delete', true))) return open({ view: 'models' });
+        try { await deleteUnused(); toast(`${fmtMB(mb)} freed`); } catch (err) { toast(err.message); }
+        return open({ view: 'models' });
+      }
       default: break;
     }
   }
   function onInput(e) {
-    if (e.target.id === 'ai-q') st.prompt = e.target.value;
-    if (e.target.id === 'ai-ask') st.question = e.target.value;
+    const el = e.target;
+    if (el.id === 'ai-q') st.prompt = el.value;
+    if (el.id === 'ai-ask') st.question = el.value;
+    // Cloud fields are kept as they are typed, so a redraw of the page cannot lose a half-typed key.
+    if (el.dataset.cloud && el.type !== 'checkbox' && el.tagName !== 'SELECT') { cloud[el.dataset.cloud] = el.value.trim(); saveCloud(); }
   }
   function onChange(e) {
     const el = e.target;
@@ -625,30 +821,48 @@
   }
   async function download(kind) {
     try {
-      if (kind === 'speech') await ensureSpeech(); else if (kind === 'text') await ensureText(); else await ensureImage();
-      toast(`${modelOf(kind)?.name || 'Model'} is ready on this device`);
-    } catch (e) { st.notice = e.message; if (!(dlg?.open && st.view === 'models')) toast(`Download failed: ${e.message}`); }
-    if (dlg?.open && st.view === 'models') render();
+      const m = kind === 'speech' ? await ensureSpeech() : kind === 'text' ? (await ensureText(), modelOf('text')) : await ensureImage();
+      toast(`${m?.name || 'The model'} is ready on this device`);
+    } catch (e) {
+      if (cancelled[kind] || isAbort(e)) { cancelled[kind] = false; toast('Download paused. Download again to continue where it stopped.'); }
+      else { st.notice = e.message; if (!(dlg?.open && st.view === 'models')) toast(`Download failed: ${e.message}`); }
+    }
+    if (dlg?.open && st.view === 'models') { await refreshInstalled().catch(() => {}); if (st.view === 'models') render(); }
   }
 
-  /** Runs a task in the panel: shows progress and streaming text, then the result view. */
+  /** Runs a task in the panel: shows progress and streaming text, then the result view.
+      task.exec(io) gets io.signal, which Stop aborts: pass it to every chat call. */
   async function run(task) {
     if (!dlg) mount();
     if (st.busy) { toast('AI is busy with another request'); return; }
-    Object.assign(st, { busy: true, stop: false, title: task.title, out: '', phase: task.phase || '', view: 'run', lastTask: task });
+    const ctl = new AbortController();
+    Object.assign(st, { busy: true, ctl, sent: null, title: task.title, out: '', phase: task.phase || '', view: 'run', lastTask: task });
     render(); if (!dlg.open) dlg.showModal();
+    let shownSent = null;
+    const io = {
+      signal: ctl.signal,
+      onText: (t) => {
+        st.out = t;
+        const el = $('#ai-stream', dlg); if (el) { el.textContent = t; el.scrollTop = el.scrollHeight; }
+        if (st.sent !== shownSent) { shownSent = st.sent; const s = $('#ai-sent', dlg); if (s) s.innerHTML = sentHtml(); }
+      },
+      phase: (p) => { st.phase = p; updateLive(); },
+    };
     try {
-      const res = await task.exec({ onText: (t) => { st.out = t; const el = $('#ai-stream', dlg); if (el) { el.textContent = t; el.scrollTop = el.scrollHeight; } }, phase: (p) => { st.phase = p; updateLive(); } });
+      const res = await task.exec(io);
+      if (ctl.signal.aborted) throw stopped();
       st.busy = false;
       if (!res) { dlg.close(); return; }
       st.result = res; st.view = 'result';
     } catch (e) {
       st.busy = false;
-      if (e.name === 'AbortError') { st.view = 'home'; }
+      if (isAbort(e) || ctl.signal.aborted) { st.view = 'home'; }
       else if (e.name === 'NeedSetup') { st.notice = `${e.message} Choose a model below; it downloads once and then works offline.`; st.view = 'models'; refreshInstalled().then(() => { if (st.view === 'models') render(); }); }
       else { st.error = e.message || String(e); st.view = 'error'; }
-    }
+    } finally { if (st.ctl === ctl) st.ctl = null; }
     render();
+    // The finished answer: move the focus to its main action so keyboard and screen reader users land on it.
+    if (st.view === 'result') setTimeout(() => ($('.sd-foot .primary', dlg) || $('.sd-head h2', dlg))?.focus?.(), 30);
   }
 
   /* ------------------------------------------------------------ placing results */
@@ -657,13 +871,15 @@
     if (st.at) { const p = st.at; st.at = null; return { x: Math.round(p.x - 140), y: Math.round(p.y - 90) }; }
     return {};
   }
-  const aiMeta = (extra = {}) => ({ ai: { model: modelOf('text')?.name || '', at: Date.now(), ...extra } });
+  // The text model that made it: the cloud model when it is on, else the one on this device.
+  const aiMeta = (extra = {}) => ({ ai: { model: cloudOn() ? cloudName() : modelOf('text')?.name || '', ...(cloudOn() ? { cloud: true } : {}), at: Date.now(), ...extra } });
   function addText(title, body, src) {
     const lines = body.split('\n').reduce((s, l) => s + Math.max(1, Math.ceil(l.length / 38)), 0);
     return A.addNote({ type: 'text', title, body, w: 300, h: Math.max(150, Math.min(440, 96 + lines * 19)), meta: aiMeta(), ...placeNear(src) });
   }
   function addChecklist(title, tasks, src) {
-    return A.addNote({ type: 'checklist', title, tasks: tasks.map((t) => ({ title: String(t).replace(/^\s*[-*•\d.)\]]+\s*(\[.\]\s*)?/, '').trim(), done: false })).filter((t) => t.title), w: 290, h: Math.max(170, Math.min(560, 104 + tasks.length * 27)), meta: aiMeta(), ...placeNear(src) });
+    const list = R.cleanTasks(tasks);
+    return A.addNote({ type: 'checklist', title, tasks: list.map((t) => ({ title: t, done: false })), w: 290, h: Math.max(170, Math.min(560, 104 + list.length * 27)), meta: aiMeta(), ...placeNear(src) });
   }
   function addChart(spec, src, body = '') {
     const c = R.normalizeChart(spec);
@@ -676,9 +892,10 @@
   function drawOnPaper(sk) {
     const b = activeBoard(); if (b.isGroup) { toast('Open a desk to draw on its paper'); return; }
     const c = A.viewCenter(), ox = c.x - sk.width / 2, oy = c.y - sk.height / 2;
-    pushUndo();
-    (b.strokes = b.strokes || []).push(...sk.strokes.map((s) => ({ ...s, points: s.points.map(([x, y]) => [Math.round((x + ox) * 10) / 10, Math.round((y + oy) * 10) / 10]), ...(s.kind === 'text' ? { x: Math.round((s.x + ox) * 10) / 10, y: Math.round((s.y + oy) * 10) / 10 } : {}) })));
-    renderAll(); save(); toast('Drawn on the paper · the eraser and Undo work on it', true);
+    A.change(() => {
+      (b.strokes = b.strokes || []).push(...sk.strokes.map((s) => ({ ...s, points: s.points.map(([x, y]) => [Math.round((x + ox) * 10) / 10, Math.round((y + oy) * 10) / 10]), ...(s.kind === 'text' ? { x: Math.round((s.x + ox) * 10) / 10, y: Math.round((s.y + oy) * 10) / 10 } : {}) })));
+    });
+    toast('Drawn on the paper · the eraser and Undo work on it', true);
   }
   const sketchSvg = (sk, cls = 'ai-sketch') => `<svg class="${cls}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${sk.w || sk.width} ${sk.h || sk.height}" preserveAspectRatio="xMidYMid meet">${A.inkLayer(sk.strokes)}</svg>`;
   const textArea = (v) => `<textarea class="field ai-out" id="ai-out" rows="10">${esc(v)}</textarea>`;
@@ -705,7 +922,7 @@
       title: 'Creating…',
       exec: async (io) => {
         let kind = st.kind === 'auto' ? guessKind(q) : st.kind;
-        if (!kind) { io.phase('Working out what to make'); kind = (await chatJSON(msgs(`What should be made for this request? "note" for writing, "checklist" for lists and plans, "chart" for numbers, "diagram" for processes and relationships, "drawing" for a simple sketch, "image" for a picture, "model3d" for a 3D object, "reminder" for dates and appointments.\n\nRequest: ${q}`), SCHEMA.kind, { maxTokens: 20, temperature: 0 })).kind || 'note'; }
+        if (!kind) { io.phase('Working out what to make'); kind = (await chatJSON(msgs(`What should be made for this request? "note" for writing, "checklist" for lists and plans, "chart" for numbers, "diagram" for processes and relationships, "drawing" for a simple sketch, "image" for a picture, "model3d" for a 3D object, "reminder" for dates and appointments.\n\nRequest: ${q}`), SCHEMA.kind, { maxTokens: 20, temperature: 0, signal: io.signal })).kind || 'note'; }
         st.at = at;
         return makers[kind] ? makers[kind](q, io) : makers.note(q, io);
       },
@@ -714,27 +931,27 @@
   const makers = {
     async note(q, io) {
       io.phase('Writing');
-      const j = await chatJSON(msgs(`Write a note for this request. Give it a short title. The body can use short paragraphs or "- " bullet lines.\n\nRequest: ${q}`), SCHEMA.note, { onText: io.onText, maxTokens: 800 });
+      const j = await chatJSON(msgs(`Write a note for this request. Give it a short title. The body can use short paragraphs or "- " bullet lines.\n\nRequest: ${q}`), SCHEMA.note, { onText: io.onText, signal: io.signal, maxTokens: 800 });
       return textResult(String(j.title || 'Note'), String(j.body || ''), null, 'new');
     },
     async checklist(q, io) {
       io.phase('Making the list');
-      const j = await chatJSON(msgs(`Make a checklist for this request: a short title and 3 to 20 concrete tasks, each a few words, in a sensible order. Every task must be different.\n\nRequest: ${q}`), SCHEMA.checklist, { penalty: 0.5, onText: io.onText, maxTokens: 700 });
+      const j = await chatJSON(msgs(`Make a checklist for this request: a short title and 3 to 20 concrete tasks, each a few words, in a sensible order. Every task must be different.\n\nRequest: ${q}`), SCHEMA.checklist, { penalty: 0.5, onText: io.onText, signal: io.signal, maxTokens: 700 });
       return checklistResult(String(j.title || 'Checklist'), (j.tasks || []).map(String), null);
     },
     async chart(q, io) {
       io.phase('Making the chart');
-      const j = await chatJSON(msgs(`${P.chart}\n\nRequest: ${q}`), SCHEMA.chart, { onText: io.onText, maxTokens: 700, temperature: 0.2 });
+      const j = await chatJSON(msgs(`${P.chart}\n\nRequest: ${q}`), SCHEMA.chart, { onText: io.onText, signal: io.signal, maxTokens: 700, temperature: 0.2 });
       return chartResult(j, null);
     },
     async diagram(q, io) {
       io.phase('Drawing the diagram');
-      const j = await chatJSON(msgs(`${P.diagram}\n\nRequest: ${q}`), SCHEMA.diagram, { onText: io.onText, maxTokens: 900, temperature: 0.3 });
+      const j = await chatJSON(msgs(`${P.diagram}\n\nRequest: ${q}`), SCHEMA.diagram, { onText: io.onText, signal: io.signal, maxTokens: 900, temperature: 0.3 });
       return sketchResult(String(j.title || 'Diagram'), R.sketchToStrokes(j), null);
     },
     async drawing(q, io) {
       io.phase('Drawing');
-      const j = await chatJSON(msgs(`${P.drawing}\n\nDraw: ${q}`), SCHEMA.drawing, { penalty: 0.3, onText: io.onText, maxTokens: 700, temperature: 0.4 });
+      const j = await chatJSON(msgs(`${P.drawing}\n\nDraw: ${q}`), SCHEMA.drawing, { penalty: 0.3, onText: io.onText, signal: io.signal, maxTokens: 700, temperature: 0.4 });
       return sketchResult(String(j.title || 'Drawing'), R.sketchToStrokes({ shapes: j.shapes }, { width: 300, height: 220 }), null);
     },
     async image(q, io) { return imageResult(q, io); },
@@ -743,12 +960,12 @@
       const tpl = freeform ? null : R.sceneTemplate(q);
       if (tpl) return sceneResult(tpl, q, { template: true });
       io.phase('Designing the 3D model');
-      const j = await chatJSON(msgs(`${P.scene}\n\nModel: ${q}`), SCHEMA.scene, { penalty: 0.3, onText: io.onText, maxTokens: 900, temperature: 0.3 });
+      const j = await chatJSON(msgs(`${P.scene}\n\nModel: ${q}`), SCHEMA.scene, { penalty: 0.3, onText: io.onText, signal: io.signal, maxTokens: 900, temperature: 0.3 });
       return sceneResult(R.normalizeScene(j), q);
     },
     async reminder(q, io) {
       io.phase('Finding dates');
-      const j = await chatJSON(msgs(`${P.dates()}\n\nText: ${q}`), SCHEMA.dates, { onText: io.onText, maxTokens: 500, temperature: 0 });
+      const j = await chatJSON(msgs(`${P.dates()}\n\nText: ${q}`), SCHEMA.dates, { onText: io.onText, signal: io.signal, maxTokens: 500, temperature: 0 });
       return datesResult(j.items || [], null);
     },
   };
@@ -758,17 +975,18 @@
     const n = src, onNote = n && (mode === 'replace' || mode === 'append');
     // Secondary actions first; the primary one sits last (rightmost).
     const acts = [{ label: 'Copy', run: () => copy(outVal()) }, { label: 'Add as a new note', primary: !onNote, run: () => { addText(title, outVal(), n); toast('Note added', true); } }];
-    if (onNote && mode === 'replace') acts.push({ label: 'Replace the note text', primary: true, run: () => { pushUndo(); n.body = outVal(); n.meta = { ...(n.meta || {}), ...aiMeta() }; renderAll(); save(); toast('Note updated', true); } });
-    if (onNote && mode === 'append') acts.push({ label: 'Add to the note', primary: true, run: () => { pushUndo(); n.body = (n.body ? n.body.replace(/\s*$/, '') + '\n\n' : '') + outVal(); renderAll(); save(); toast('Added to the note', true); } });
+    // renderAll() saves too, so no save() after it.
+    if (onNote && mode === 'replace') acts.push({ label: 'Replace the note text', primary: true, run: () => { A.change(() => { n.body = outVal(); n.meta = { ...(n.meta || {}), ...aiMeta() }; }); toast('Note updated', true); } });
+    if (onNote && mode === 'append') acts.push({ label: 'Add to the note', primary: true, run: () => { A.change(() => { n.body = (n.body ? n.body.replace(/\s*$/, '') + '\n\n' : '') + outVal(); }); toast('Added to the note', true); } });
     return { title, html: textArea(body), actions: acts };
   }
+  /** A checklist to add. The cleaned list (no bullets, no repeats) is what every action uses; it is also returned as `tasks`. */
   function checklistResult(title, tasks, src) {
-    const seen = new Set();
-    tasks = tasks.map((t) => String(t).trim()).filter((t) => { const k = t.toLowerCase(); if (!t || seen.has(k)) return false; seen.add(k); return true; });
+    tasks = R.cleanTasks(tasks);
     const acts = [{ label: 'Copy', run: () => copy(tasks.map((t) => `- [ ] ${t}`).join('\n')) }];
-    if (src?.type === 'checklist') acts.push({ label: 'Add to this checklist', run: () => { pushUndo(); src.tasks.push(...tasks.map((t) => ({ title: t, done: false }))); renderAll(); save(); toast(`${tasks.length} tasks added`, true); } });
+    if (src?.type === 'checklist') acts.push({ label: 'Add to this checklist', run: () => { A.change(() => { src.tasks.push(...tasks.map((t) => ({ title: t, done: false }))); }); toast(`${tasks.length} tasks added`, true); } });
     acts.push({ label: 'Add checklist', primary: true, run: () => { addChecklist(title, tasks, src); toast('Checklist added', true); } });
-    return { title, html: `<ul class="ai-tasks">${tasks.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>${tasks.length ? '' : '<p class="sd-note">No tasks found.</p>'}`, actions: acts };
+    return { title, tasks, html: `<ul class="ai-tasks">${tasks.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>${tasks.length ? '' : '<p class="sd-note">No tasks found.</p>'}`, actions: acts };
   }
   function chartResult(spec, src) {
     const c = R.normalizeChart(spec);
@@ -824,7 +1042,8 @@
       { label: 'Translate to Greek', icon: 'globe', action: () => noteText2(n, 'to-el') },
       { label: 'Continue writing', icon: 'pen', action: () => noteText2(n, 'continue') },
       { label: 'Suggest a title', icon: 'type', action: () => suggestTitle(n) },
-      { label: n.type === 'checklist' ? 'Break tasks into steps' : 'Turn into a checklist', icon: 'checklist', action: () => (n.type === 'checklist' ? breakSteps(n) : toChecklist(n)) },
+      // One entry for checklists, steps, subtasks, how-to guides and task results (they used to overlap).
+      { label: 'Plan…', icon: 'checklist', action: () => openPlan(n) },
       { label: 'Find dates → reminders', icon: 'alarm', action: () => noteDates(n) },
       { label: 'Make a chart from this', icon: 'chart', action: () => noteChart(n) },
       { label: 'Draw a diagram of this', icon: 'shapes', action: () => noteDiagram(n) },
@@ -836,31 +1055,45 @@
     items.push({ label: 'AI models and settings…', icon: 'more', action: () => open({ view: 'models' }) });
     return items;
   }
+  /** The planning choices for a note: this module's, then those other modules add (ai-tasks.js). */
+  function planFor(n) {
+    const own = n.type === 'checklist'
+      ? [{ label: 'Break the open tasks into steps', about: 'A checklist of small steps; it can replace the open tasks.', icon: 'checklist', action: () => breakSteps(n) }]
+      : [{ label: 'Turn into a checklist', about: 'The tasks in this note as a new checklist.', icon: 'checklist', action: () => toChecklist(n) }];
+    const more = [];
+    for (const f of planItems) { try { more.push(...(f(n) || [])); } catch { /* an extension failed: keep the rest */ } }
+    return [...own, ...more];
+  }
+  function openPlan(n) { if (st.busy) { toast('AI is busy with another request'); return; } st.planId = n.id; open({ view: 'plan' }); }
   function noteMenu(n, anchor) { A.showMenu(anchor, [{ lbl: cloudOn() ? `AI · ${cloudName()}` : 'AI on this device' }, ...noteItems(n)]); }
   const need = (n) => { const t = noteText(n); if (!t.trim()) { toast('This note has no text to work with'); return null; } return t; };
   function noteText2(n, key) {
     const t = need(n); if (!t) return;
-    const [title, instr, mode] = TEXT_TASKS[key];
+    let [title, instr, mode] = TEXT_TASKS[key];
+    // A checklist's tasks are not part of its text: rewriting "the note" would copy them into the
+    // notes under the list (twice over). Rewrite its notes when it has some, else offer a new note.
+    let src = mode === 'replace' ? (n.body || t) : noteText(n, 60000);
+    if (mode === 'replace' && n.type === 'checklist') { if (n.body?.trim()) src = n.body; else mode = 'new'; }
     const hint = key !== 'to-en';
     run({ title: `${title}…`, phase: 'Writing', exec: async (io) => {
       // Long notes (such as transcripts) go through in parts, so each request stays small.
-      const pieces = R.splitText(mode === 'replace' ? (n.body || t) : noteText(n, 60000), 2200);
+      const pieces = R.splitText(src, 2200);
       let out;
-      if (pieces.length === 1) out = R.cleanText(await chat(msgs(`${instr}\n\n---\n${pieces[0]}`, { hint }), { onText: io.onText, maxTokens: 1200 }));
+      if (pieces.length === 1) out = R.cleanText(await chat(msgs(`${instr}\n\n---\n${pieces[0]}`, { hint }), { onText: io.onText, signal: io.signal, maxTokens: 1200 }));
       else if (key === 'summarize') {
         const sums = [];
         for (let i = 0; i < pieces.length; i++) {
           io.phase(`Reading part ${i + 1} of ${pieces.length}`);
-          sums.push(R.cleanText(await chat(msgs(`Summarize this part of a longer note in 2 or 3 sentences.\n\n---\n${pieces[i]}`, { hint }), { onText: io.onText, maxTokens: 300 })));
+          sums.push(R.cleanText(await chat(msgs(`Summarize this part of a longer note in 2 or 3 sentences.\n\n---\n${pieces[i]}`, { hint }), { onText: io.onText, signal: io.signal, maxTokens: 300 })));
         }
         io.phase('Putting it together');
-        out = R.cleanText(await chat(msgs(`${instr}\n\n---\n${sums.join('\n')}`, { hint }), { onText: io.onText, maxTokens: 400 }));
-      } else if (key === 'continue') out = R.cleanText(await chat(msgs(`${instr}\n\n---\n${pieces[pieces.length - 1]}`, { hint }), { onText: io.onText, maxTokens: 600 }));
+        out = R.cleanText(await chat(msgs(`${instr}\n\n---\n${sums.join('\n')}`, { hint }), { onText: io.onText, signal: io.signal, maxTokens: 400 }));
+      } else if (key === 'continue') out = R.cleanText(await chat(msgs(`${instr}\n\n---\n${pieces[pieces.length - 1]}`, { hint }), { onText: io.onText, signal: io.signal, maxTokens: 600 }));
       else {
         const outs = [];
         for (let i = 0; i < pieces.length; i++) {
           io.phase(`Part ${i + 1} of ${pieces.length}`);
-          outs.push(R.cleanText(await chat(msgs(`${instr}\n\n---\n${pieces[i]}`, { hint }), { onText: (x) => io.onText([...outs, x].join('\n')), maxTokens: 1200 })));
+          outs.push(R.cleanText(await chat(msgs(`${instr}\n\n---\n${pieces[i]}`, { hint }), { onText: (x) => io.onText([...outs, x].join('\n')), maxTokens: 1200, signal: io.signal })));
         }
         out = outs.join('\n');
       }
@@ -870,16 +1103,16 @@
   function suggestTitle(n) {
     const t = need(n); if (!t) return;
     run({ title: 'Suggesting a title…', exec: async (io) => {
-      const out = R.cleanText(await chat(msgs(`Suggest a short title (2 to 6 words) for this note. Output only the title.\n\n---\n${n.body || t}`), { onText: io.onText, maxTokens: 30, temperature: 0.3 })).split('\n')[0].replace(/[.。]$/, '').slice(0, 80);
+      const out = R.cleanText(await chat(msgs(`Suggest a short title (2 to 6 words) for this note. Output only the title.\n\n---\n${n.body || t}`), { onText: io.onText, signal: io.signal, maxTokens: 30, temperature: 0.3 })).split('\n')[0].replace(/[.。]$/, '').slice(0, 80);
       if (!out) throw new Error('No title came back. Try again.');
-      pushUndo(); n.title = out; renderAll(); save(); toast(`Title: ${out}`, true);
+      A.change(() => { n.title = out; }); toast(`Title: ${out}`, true);
       return null;
     } });
   }
   function toChecklist(n) {
     const t = need(n); if (!t) return;
     run({ title: 'Making a checklist…', phase: 'Finding the tasks', exec: async (io) => {
-      const j = await chatJSON(msgs(`Turn this note into a checklist: a short title and the concrete tasks or action items in it (a few words each). If it has none, suggest sensible next steps.\n\n---\n${t}`), SCHEMA.checklist, { penalty: 0.5, onText: io.onText });
+      const j = await chatJSON(msgs(`Turn this note into a checklist: a short title and the concrete tasks or action items in it (a few words each). If it has none, suggest sensible next steps.\n\n---\n${t}`), SCHEMA.checklist, { penalty: 0.5, onText: io.onText, signal: io.signal });
       return checklistResult(String(j.title || n.title || 'Checklist'), (j.tasks || []).map(String), n);
     } });
   }
@@ -887,46 +1120,48 @@
     const open = (n.tasks || []).filter((x) => !x.done);
     if (!open.length) { toast('No open tasks to break down'); return; }
     run({ title: 'Breaking into steps…', phase: 'Planning', exec: async (io) => {
-      const j = await chatJSON(msgs(`Break these tasks into small, concrete steps (a few words each), in order. Return all steps as one list.\n\n${open.map((x) => `- ${x.title}`).join('\n')}`), SCHEMA.checklist, { penalty: 0.5, onText: io.onText, maxTokens: 900 });
-      const steps = (j.tasks || []).map(String);
-      const res = checklistResult(`Steps: ${n.title || 'checklist'}`, steps, n);
-      res.actions.splice(1, 0, { label: 'Replace the open tasks', run: () => { pushUndo(); n.tasks = [...n.tasks.filter((x) => x.done), ...steps.map((s) => ({ title: s, done: false }))]; renderAll(); save(); toast('Tasks replaced with steps', true); } });
+      const j = await chatJSON(msgs(`Break these tasks into small, concrete steps (a few words each), in order. Return all steps as one list.\n\n${open.map((x) => `- ${x.title}`).join('\n')}`), SCHEMA.checklist, { penalty: 0.5, onText: io.onText, signal: io.signal, maxTokens: 900 });
+      const res = checklistResult(`Steps: ${n.title || 'checklist'}`, (j.tasks || []).map(String), n);
+      const steps = res.tasks;   // the cleaned list, the same one the result shows
+      res.actions.splice(1, 0, { label: 'Replace the open tasks', run: () => { A.change(() => { n.tasks = [...n.tasks.filter((x) => x.done), ...steps.map((s) => ({ title: s, done: false }))]; }); toast('Tasks replaced with steps', true); } });
       return res;
     } });
   }
   function noteDates(n) {
     const t = need(n); if (!t) return;
-    run({ title: 'Finding dates…', phase: 'Reading the note', exec: async (io) => datesResult((await chatJSON(msgs(`${P.dates()}\n\nText:\n${t}`), SCHEMA.dates, { onText: io.onText, maxTokens: 500, temperature: 0 })).items || [], n) });
+    run({ title: 'Finding dates…', phase: 'Reading the note', exec: async (io) => datesResult((await chatJSON(msgs(`${P.dates()}\n\nText:\n${t}`), SCHEMA.dates, { onText: io.onText, signal: io.signal, maxTokens: 500, temperature: 0 })).items || [], n) });
   }
   function noteChart(n) {
     const t = need(n); if (!t) return;
-    run({ title: 'Making a chart…', phase: 'Reading the numbers', exec: async (io) => chartResult(await chatJSON(msgs(`${P.chart}\n\nMake the chart from this note:\n${t}`), SCHEMA.chart, { onText: io.onText, temperature: 0.1 }), n) });
+    run({ title: 'Making a chart…', phase: 'Reading the numbers', exec: async (io) => chartResult(await chatJSON(msgs(`${P.chart}\n\nMake the chart from this note:\n${t}`), SCHEMA.chart, { onText: io.onText, signal: io.signal, temperature: 0.1 }), n) });
   }
   function noteDiagram(n) {
     const t = need(n); if (!t) return;
     run({ title: 'Drawing a diagram…', phase: 'Reading the note', exec: async (io) => {
-      const j = await chatJSON(msgs(`${P.diagram}\n\nMake a diagram that shows the structure of this note:\n${t}`), SCHEMA.diagram, { onText: io.onText, maxTokens: 900 });
+      const j = await chatJSON(msgs(`${P.diagram}\n\nMake a diagram that shows the structure of this note:\n${t}`), SCHEMA.diagram, { onText: io.onText, signal: io.signal, maxTokens: 900 });
       return sketchResult(String(j.title || `Diagram: ${n.title || 'note'}`), R.sketchToStrokes(j), n);
     } });
   }
   function scopeNotes() { const sel = A.selectedIds().map(findNote).filter(Boolean); return sel.length > 1 ? sel : (activeBoard().notes || []).slice(); }
+  /** Desk-wide actions: the result's foot says how many of the notes were read. */
+  const deskFoot = (p) => `${madeBy()}. ${usedLine(p)} Undo (Ctrl Z) takes it back.`;
   function deskSummary() {
-    const t = notesText(scopeNotes()); if (!t) { toast('There are no notes with text here'); return; }
-    run({ title: 'Summarizing…', phase: 'Reading the notes', exec: async (io) => {
-      const out = R.cleanText(await chat(msgs(`Summarize these notes from a desk as a short overview: up to 6 "- " bullet points, most important first.\n\n${t}`), { onText: io.onText, maxTokens: 700 }));
-      return textResult(`Summary: ${activeBoard().title || 'desk'}`, out, null, 'new');
+    const p = notesText(scopeNotes()); if (!p.text) { toast('There are no notes with text here'); return; }
+    run({ title: 'Summarizing…', phase: `Reading ${p.used} note${p.used === 1 ? '' : 's'}`, exec: async (io) => {
+      const out = R.cleanText(await chat(msgs(`Summarize these notes from a desk as a short overview: up to 6 "- " bullet points, most important first.\n\n${p.text}`), { onText: io.onText, signal: io.signal, maxTokens: 700 }));
+      return { ...textResult(`Summary: ${activeBoard().title || 'desk'}`, out, null, 'new'), foot: deskFoot(p) };
     } });
   }
   function deskTasks() {
-    const t = notesText(scopeNotes()); if (!t) { toast('There are no notes with text here'); return; }
-    run({ title: 'Collecting tasks…', phase: 'Reading the notes', exec: async (io) => {
-      const j = await chatJSON(msgs(`List every open task or action item found in these notes, one short line each, without duplicates. Skip tasks marked [x] (done). Title: "Open tasks".\n\n${t}`), SCHEMA.checklist, { penalty: 0.5, onText: io.onText, maxTokens: 900, temperature: 0.1 });
-      return checklistResult(String(j.title || 'Open tasks'), (j.tasks || []).map(String), null);
+    const p = notesText(scopeNotes(), 'tasks'); if (!p.text) { toast('There are no notes with text here'); return; }
+    run({ title: 'Collecting tasks…', phase: `Reading ${p.used} note${p.used === 1 ? '' : 's'}`, exec: async (io) => {
+      const j = await chatJSON(msgs(`List every open task or action item found in these notes, one short line each, without duplicates. Skip tasks marked [x] (done). Title: "Open tasks".\n\n${p.text}`), SCHEMA.checklist, { penalty: 0.5, onText: io.onText, signal: io.signal, maxTokens: 900, temperature: 0.1 });
+      return { ...checklistResult(String(j.title || 'Open tasks'), (j.tasks || []).map(String), null), foot: deskFoot(p) };
     } });
   }
   function deskDates() {
-    const t = notesText(scopeNotes()); if (!t) { toast('There are no notes with text here'); return; }
-    run({ title: 'Finding dates…', phase: 'Reading the notes', exec: async (io) => datesResult((await chatJSON(msgs(`${P.dates()}\n\nText:\n${t}`), SCHEMA.dates, { onText: io.onText, maxTokens: 700, temperature: 0 })).items || [], null) });
+    const p = notesText(scopeNotes(), 'dates'); if (!p.text) { toast('There are no notes with text here'); return; }
+    run({ title: 'Finding dates…', phase: `Reading ${p.used} note${p.used === 1 ? '' : 's'}`, exec: async (io) => ({ ...datesResult((await chatJSON(msgs(`${P.dates()}\n\nText:\n${p.text}`), SCHEMA.dates, { onText: io.onText, signal: io.signal, maxTokens: 700, temperature: 0 })).items || [], null), foot: deskFoot(p) }) });
   }
   /** The notes to search for an answer: the selection, else every desk or just this one. */
   function askPool() {
@@ -937,20 +1172,24 @@
   }
   function askDesk() {
     const q = (st.question || '').trim(); if (!q) { $('#ai-ask', dlg)?.focus(); return; }
-    const pool = askPool().map((x) => ({ ...x, text: noteText(x.n, 2500) })).filter((x) => x.text);
+    // Ask reads a bit more than the other desk actions, scaled to the model in use.
+    const { budget: b, perNote } = budget(), room = Math.round(b * 1.35), each = Math.round(perNote * 0.95);
+    const pool = askPool().map((x) => ({ ...x, text: noteText(x.n, each) })).filter((x) => x.text);
     // Most relevant notes first, so a large collection still fits; if nothing matches the words, read the first notes.
-    const hits = window.PDRetrieve ? window.PDRetrieve.rank(q, pool.map((x, i) => ({ id: i, title: x.n.title, text: x.text })), 8).map((h) => pool[h.id]) : [];
-    const picked = (hits.length ? hits : pool.slice(0, 6));
+    const want = Math.max(8, Math.round(room / each));
+    const hits = window.PDRetrieve ? window.PDRetrieve.rank(q, pool.map((x, i) => ({ id: i, title: x.n.title, text: x.text })), want).map((h) => pool[h.id]) : [];
+    const picked = (hits.length ? hits : pool.slice(0, Math.max(6, Math.round(want * 0.75))));
     let ctx = '';
     const used = [];
     for (const x of picked) {
-      const add = `[${used.length + 1}] ${x.n.title || 'Untitled'} (desk: ${x.desk})\n${x.text.slice(0, 1400)}\n\n`;
-      if (ctx.length + add.length > 6000) break;
+      const add = `[${used.length + 1}] ${x.n.title || 'Untitled'} (desk: ${x.desk})\n${x.text}\n\n`;
+      if (ctx.length + add.length > room) break;
       ctx += add; used.push(x);
     }
-    run({ title: 'Answering…', phase: `Reading ${used.length} note${used.length === 1 ? '' : 's'}`, exec: async (io) => {
-      const out = R.cleanText(await chat(msgs(`Answer the question using only these numbered notes. Mention the number of each note you used, like [1]. If the notes do not say, answer that you could not find it.\n\nNotes:\n${ctx || '(no notes)'}\n\nQuestion: ${q}`), { onText: io.onText, maxTokens: 700 }));
+    run({ title: 'Answering…', phase: `Reading ${used.length} of ${pool.length} note${pool.length === 1 ? '' : 's'}`, exec: async (io) => {
+      const out = R.cleanText(await chat(msgs(`Answer the question using only these numbered notes. Mention the number of each note you used, like [1]. If the notes do not say, answer that you could not find it.\n\nNotes:\n${ctx || '(no notes)'}\n\nQuestion: ${q}`), { onText: io.onText, signal: io.signal, maxTokens: 700 }));
       const res = textResult(q.slice(0, 60), out, null, 'new');
+      res.foot = `${madeBy()}. Read ${used.length} of ${pool.length} notes (the most relevant ones).`;
       const cited = new Set([...out.matchAll(/\[(\d+)\]/g)].map((m) => +m[1] - 1));
       const src = used.map((x, i) => ({ x, i })).filter(({ i }) => !cited.size || cited.has(i));
       if (src.length) {
@@ -963,17 +1202,23 @@
 
   /* ------------------------------------------------------------ pictures */
   async function imagePrompt(q, io) {
-    // The picture model reads English; translate other languages when a language model is set up.
-    if (!/[^\x00-\x7F]/.test(q) || !modelOf('text')) return q;
-    io.phase('Translating the description');
-    return R.cleanText(await chat(msgs(`Translate this picture description into English for an image generator. Output only the description.\n\n${q}`, { hint: false }), { maxTokens: 120, temperature: 0 })) || q;
+    // The picture model reads English; translate other languages when a language model (or the cloud) is set up.
+    if (!/[^\x00-\x7F]/.test(q) || !(modelOf('text') || cloudOn())) return q;
+    io?.phase?.('Translating the description');
+    return R.cleanText(await chat(msgs(`Translate this picture description into English for an image generator. Output only the description.\n\n${q}`, { hint: false }), { maxTokens: 120, temperature: 0, signal: io?.signal })) || q;
   }
-  async function makeImage(prompt, seed, io) {
-    await ensureImage();
-    io?.phase?.('Painting');
-    const r = await eng.image.call('generate', { prompt, ...(seed != null ? { seed } : {}) }, (p) => { if (p.text) io?.phase?.(p.text); }, undefined, 240000);
-    const dataUrl = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(r.blob); });
-    return { ...r, dataUrl };
+  // One picture at a time: the picture model holds a single set of buffers on the graphics chip.
+  let imageQueue = Promise.resolve();
+  function imageOne(fn) { const p = imageQueue.then(fn, fn); imageQueue = p.catch(() => {}); return p; }
+  const blobUrl = (blob) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error || new Error('The picture could not be read.')); fr.readAsDataURL(blob); });
+  function makeImage(prompt, seed, io) {
+    return using('image', () => imageOne(async () => {
+      if (io?.signal?.aborted) throw stopped();
+      await ensureImage();
+      io?.phase?.('Painting');
+      const r = await eng.image.call('generate', { prompt, ...(seed != null ? { seed } : {}) }, (p) => { if (p.text) io?.phase?.(p.text); }, undefined, 240000);
+      return { ...r, dataUrl: await blobUrl(r.blob) };
+    }));
   }
   async function imageResult(q, io) {
     const prompt = await imagePrompt(q, io);
@@ -1032,11 +1277,14 @@
     camera.near = r / 100; camera.far = r * 100; camera.updateProjectionMatrix();
     camera.lookAt(center); if (controls) { controls.target.copy(center); controls.update(); }
   }
+  // The 3D views follow the paper colour of the theme (light paper or dark desk).
+  const dark3D = () => document.documentElement.dataset.theme === 'dark';
+  const stageColor = () => (dark3D() ? 0x191B1E : 0xF4F1EA);
   async function sceneThumb(spec, w = 480, h = 360) {
     const { T } = await three();
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const ren = new T.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true });
-    ren.setClearColor(0xF4F1EA);
+    ren.setClearColor(stageColor());
     const { scene, box } = buildScene(T, spec);
     const cam = new T.PerspectiveCamera(40, w / h); frame(T, cam, box);
     ren.render(scene, cam);
@@ -1068,9 +1316,9 @@
       <div class="sd-foot"><span class="grow">Drag to turn · scroll or pinch to zoom · right-drag to move</span><button type="button" class="btn ghost" data-thumb>Use this view as the picture</button><button type="button" class="btn primary" data-glb>Download .glb</button></div></div>`;
     document.body.appendChild(d); d.showModal();
     const cv = $('canvas', d), stage = $('.ai-3d-stage', d);
-    const ren = new T.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true }); ren.setPixelRatio(Math.min(2, devicePixelRatio)); ren.setClearColor(0xF4F1EA);
+    const ren = new T.WebGLRenderer({ canvas: cv, antialias: true, preserveDrawingBuffer: true }); ren.setPixelRatio(Math.min(2, devicePixelRatio)); ren.setClearColor(stageColor());
     const { scene, group, box } = buildScene(T, R.normalizeScene(spec));
-    const grid = new T.GridHelper(Math.max(2, box.getSize(new T.Vector3()).length() * 2), 20, 0xbbb3a3, 0xddd6c8); grid.position.y = Math.min(0, box.min.y); scene.add(grid);
+    const grid = new T.GridHelper(Math.max(2, box.getSize(new T.Vector3()).length() * 2), 20, ...(dark3D() ? [0x5a554c, 0x3a3631] : [0xbbb3a3, 0xddd6c8])); grid.position.y = Math.min(0, box.min.y); scene.add(grid);
     const cam = new T.PerspectiveCamera(40, 1); const ctl = new OrbitControls(cam, cv); ctl.enableDamping = true;
     frame(T, cam, box, ctl);
     let raf = 0;
@@ -1090,7 +1338,7 @@
         const c2 = document.createElement('canvas'); c2.width = 480; c2.height = 360; const g2 = c2.getContext('2d');
         const sw = cv.width, sh = cv.height, k = Math.max(480 / sw, 360 / sh); g2.drawImage(cv, (480 - sw * k) / 2, (360 - sh * k) / 2, sw * k, sh * k);
         grid.visible = true;
-        pushUndo(); n.meta.dataUrl = c2.toDataURL('image/jpeg', 0.88); renderAll(); save(); toast('Picture updated', true);
+        const cur = findNote(n.id) || n; A.change(() => { cur.meta = { ...cur.meta, dataUrl: c2.toDataURL('image/jpeg', 0.88) }; }); toast('Picture updated', true);
       }
     });
   }
@@ -1116,34 +1364,46 @@
     if (cfg.langs.length < 2) return cfg.langs[0] || 'en';
     return eng.speech.call('detect', { audio: audio.slice(0, RATE * 30), langs: cfg.langs }, null, undefined, 120000).catch(() => cfg.langs[0]);
   }
+  /** A recording as 16 kHz mono samples. The file is decoded straight at 16 kHz (no full-rate copy,
+      no second render pass); channels are mixed by hand. Older browsers that cannot decode at
+      16 kHz go the long way round. */
   async function decodeAudio(src) {
     const buf = await (await fetch(src)).arrayBuffer();
-    const AC = window.AudioContext || window.webkitAudioContext;
-    const ac = new AC(); let ab;
-    try { ab = await ac.decodeAudioData(buf.slice(0)); } finally { ac.close?.(); }
-    const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(ab.duration * RATE)), RATE);
-    const s = off.createBufferSource(); s.buffer = ab; s.connect(off.destination); s.start();
-    return (await off.startRendering()).getChannelData(0);
+    let ab;
+    try {
+      ab = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(buf);
+    } catch {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ac = new AC(); let full;
+      try { full = await ac.decodeAudioData(buf.byteLength ? buf : await (await fetch(src)).arrayBuffer()); } finally { ac.close?.(); }
+      const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(full.duration * RATE)), RATE);
+      const s = off.createBufferSource(); s.buffer = full; s.connect(off.destination); s.start();
+      return (await off.startRendering()).getChannelData(0);
+    }
+    if (ab.numberOfChannels === 1) return ab.getChannelData(0);
+    const out = new Float32Array(ab.length), k = 1 / ab.numberOfChannels;
+    for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < d.length; i++) out[i] += d[i] * k; }
+    return out;
   }
-  const noteEl = (n) => $(`.note[data-id="${n.id}"] .pd-inline-body`);
-  function showBody(n) { const el = noteEl(n); if (el && document.activeElement !== el) el.value = n.body; }
+  const noteEl = (n) => $(`.note[data-id="${CSS.escape(String(n.id))}"] .pd-inline-body`);
   function transcribeNote(n) {
     const src = n.meta?.audioDataUrl || n.meta?.dataUrl || n.url;
     if (!src) { toast('This note has no recording'); return; }
-    run({ title: 'Transcribing…', phase: 'Reading the recording', exec: async (io) => {
+    run({ title: 'Transcribing…', phase: 'Reading the recording', exec: (io) => using('speech', async () => {
       const audio = await decodeAudio(src);
       await ensureSpeech();
+      if (io.signal.aborted) throw stopped();
       io.phase('Recognising the language');
       const lang = await pickLanguage(audio);
       const parts = R.splitAudio(audio, RATE, { maxSec: 28 }), segs = [];
       for (let i = 0; i < parts.length; i++) {
+        if (io.signal.aborted) throw stopped();
         const [a, b] = parts[i], piece = audio.slice(a, b);
         io.phase(`Transcribing ${i + 1} of ${parts.length} (${R.fmtTime(a / RATE)}–${R.fmtTime(b / RATE)})`);
         if (R.isSilent(piece, RATE)) continue;
         const r = await eng.speech.call('transcribe', { audio: piece, language: lang }, null, [piece.buffer], 180000);
         for (const c of r.chunks) segs.push({ s: a / RATE + c.s, e: c.e != null ? a / RATE + c.e : null, t: c.t });
         io.onText(cleanSegments(segs).map((s) => s.t).join(' '));
-        if (st.stop) { st.stop = false; throw Object.assign(new Error('Stopped'), { name: 'AbortError' }); }
       }
       const clean = cleanSegments(segs), text = clean.map((s) => s.t).join(' ');
       if (!text) throw new Error('No speech was found in this recording.');
@@ -1152,10 +1412,10 @@
         html: `${textArea(text)}<p class="sd-note">${clean.length} parts with times: in Quick Look you can tap a sentence to hear it.</p>`,
         actions: [
           { label: 'Copy', run: () => copy(outVal()) },
-          { label: 'Use as the note text', primary: true, run: () => { pushUndo(); n.body = outVal(); n.meta = { ...n.meta, transcript: { lang, model: modelOf('speech')?.name, duration: audio.length / RATE, segments: clean, at: Date.now() } }; renderAll(); save(); toast('Transcript added', true); } },
+          { label: 'Use as the note text', primary: true, run: () => { const cur = findNote(n.id) || n; A.change(() => { cur.body = outVal(); cur.meta = { ...cur.meta, transcript: { lang, model: modelOf('speech')?.name, duration: audio.length / RATE, segments: clean, at: Date.now() } }; }); toast('Transcript added', true); } },
         ],
       };
-    } });
+    }) });
   }
   const langName = (c) => ({ en: 'English', el: 'Greek', de: 'German', fr: 'French', es: 'Spanish', it: 'Italian' }[c] || c);
 
@@ -1169,53 +1429,83 @@
     const AC = window.AudioContext || window.webkitAudioContext;
     let ac; try { ac = new AC({ sampleRate: RATE }); } catch { ac = new AC(); }
     const rate = ac.sampleRate, src = ac.createMediaStreamSource(stream), proc = ac.createScriptProcessor(4096, 1, 1);
-    const base = PLACEHOLDER.test((note.body || '').trim()) ? '' : note.body.replace(/\s*$/, '') + '\n';
-    let buf = new Float32Array(0), offset = 0, queue = ensureSpeech().catch((e) => { toast(`Speech model: ${e.message}`); }), lang = null, stopped = false;
+    const id = note.id;
+    // The note object can be replaced while recording (undo, sync, a redraw), so every write looks it up.
+    const cur = () => findNote(id);
+    const buf = R.sampleBuffer(rate * 8);
+    let offset = 0, lang = null, ended = false, failed = false, written = '', pending = 0;
+    let queue = ensureSpeech().catch((e) => { failed = true; toast(`Live transcript is off: ${e.message}`); });
     const segs = [];
     const toRate = (x) => { if (rate === RATE) return x; const n = Math.floor((x.length * RATE) / rate), out = new Float32Array(n); for (let i = 0; i < n; i++) { const p = (i * rate) / RATE, j = Math.floor(p), f = p - j; out[i] = x[j] * (1 - f) + (x[j + 1] ?? x[j]) * f; } return out; };
-    let pending = 0;
+    /** Puts the transcript so far into the note, keeping anything typed meanwhile and the caret. */
+    const write = () => {
+      const n = cur(); if (!n) return;
+      const text = cleanSegments(segs).map((s) => s.t).join(' ');
+      if (!text || text === written) return;
+      const added = text.startsWith(written) ? text.slice(written.length).trim() : text;
+      const before = n.body || '', at = written ? before.lastIndexOf(written) : -1;
+      n.body = R.mergeDictation(before, written, text, added, !written && PLACEHOLDER.test(before.trim()));
+      const el = noteEl(n);
+      if (el) {
+        const focused = document.activeElement === el, s0 = el.selectionStart, s1 = el.selectionEnd;
+        el.value = n.body;
+        if (focused) {
+          // Text after the transcript moved by the growth of the transcript; text before it did not.
+          const grow = n.body.length - before.length, end = at >= 0 ? at + written.length : before.length;
+          const fix = (p) => (p >= end ? p + grow : p);
+          el.setSelectionRange(fix(s0), fix(s1));
+        }
+      }
+      written = text;
+    };
     const commit = (cut) => {
-      const piece = toRate(buf.slice(0, cut)); buf = buf.slice(cut);
+      const piece = toRate(buf.take(cut));
       const at = offset; offset += piece.length / RATE;
       pending++;
-      queue = queue.finally(() => { pending--; }).then(async () => {
-        if (!eng.speechKey || R.isSilent(piece, RATE)) return;
+      queue = queue.then(async () => {
+        if (failed || R.isSilent(piece, RATE)) return;
+        // A helper that crashed is restarted here; if that fails, stop after one message
+        // instead of trying (and waiting) again for every phrase.
+        try { await ensureSpeech(); } catch (e) { failed = true; toast(`Live transcript stopped: ${e.message}`); return; }
         if (!lang) lang = await pickLanguage(piece);
-        const r = await eng.speech.call('transcribe', { audio: piece, language: lang }, null, [piece.buffer], 180000);
+        const r = await using('speech', () => eng.speech.call('transcribe', { audio: piece, language: lang }, null, [piece.buffer], 180000));
         segs.push(...r.chunks.map((c) => ({ s: at + c.s, e: c.e != null ? at + c.e : null, t: c.t })));
-        const text = cleanSegments(segs).map((s) => s.t).join(' ');
-        if (text) { note.body = base + text; showBody(note); }
-      }).catch((e) => console.warn('PaperDesk transcription:', e));
+        write();
+      }).catch((e) => console.warn('PaperDesk transcription:', e)).finally(() => { pending--; });
     };
     proc.onaudioprocess = (e) => {
-      if (stopped) return;
-      const d = e.inputBuffer.getChannelData(0), nb = new Float32Array(buf.length + d.length); nb.set(buf); nb.set(d, buf.length); buf = nb;
+      if (ended) return;
+      buf.push(e.inputBuffer.getChannelData(0));
       // Whisper reads 30 s at a time, so when it falls behind, wait for longer phrases.
-      const cut = R.phraseCut(buf, rate, { minSec: pending ? 8 : 3, maxSec: 25 });
+      const cut = R.phraseCut(buf.view(), rate, { minSec: pending ? 8 : 3, maxSec: 25 });
       if (cut > 0) commit(cut);
     };
     src.connect(proc); proc.connect(ac.destination);
     const handle = {
       async stop() {
-        if (stopped) return; stopped = true;
+        if (ended) return; ended = true;
         try { proc.disconnect(); src.disconnect(); } catch { /* already */ }
         if (buf.length > rate * 0.3) commit(buf.length);
         await queue; ac.close?.();
-        live.delete(note.id); renderStatus();
-        const clean = cleanSegments(segs);
-        if (clean.length) {
-          note.body = base + clean.map((s) => s.t).join(' ');
-          note.meta = { ...note.meta, transcript: { lang, model: modelOf('speech')?.name, duration: offset, segments: clean, at: Date.now() } };
-          if (/^(Voice memo|Dictation) \d/.test(note.title || '') && modelOf('text') && eng.textId) suggestQuietTitle(note);
+        live.delete(id); renderStatus();
+        const clean = cleanSegments(segs), n = cur();
+        if (n && clean.length) {
+          write();
+          n.meta = { ...n.meta, transcript: { lang, model: modelOf('speech')?.name, duration: offset, segments: clean, at: Date.now() } };
+          if (/^(Voice memo|Dictation) \d/.test(n.title || '') && modelOf('text') && eng.textId) suggestQuietTitle(n);
         }
-        renderAll(); save();
+        renderAll();
       },
     };
-    live.set(note.id, handle); renderStatus();
+    live.set(id, handle); renderStatus();
     return handle;
   }
+  /** Titles a dictation quietly. It always runs on this device: a transcript is never sent to the cloud unasked. */
   async function suggestQuietTitle(n) {
-    try { const t = R.cleanText(await chat(msgs(`Suggest a short title (2 to 6 words) for this note. Output only the title.\n\n---\n${n.body}`), { maxTokens: 30, temperature: 0.3 })).split('\n')[0].replace(/[.。]$/, '').slice(0, 80); if (t) { n.title = t; renderAll(); save(); } } catch { /* keep the time-based title */ }
+    try {
+      const t = R.cleanText(await chat(msgs(`Suggest a short title (2 to 6 words) for this note. Output only the title.\n\n---\n${n.body}`), { maxTokens: 30, temperature: 0.3, local: true })).split('\n')[0].replace(/[.。]$/, '').slice(0, 80);
+      const cur = findNote(n.id); if (t && cur) { cur.title = t; renderAll(); }
+    } catch { /* keep the time-based title */ }
   }
   function dictate(at = null) {
     if (!modelOf('speech')) { open({ view: 'models' }); st.notice = 'Dictation needs the speech model, a one-time download. Choose one below (Whisper large-v3 turbo is best for English and Greek).'; render(); return; }
@@ -1237,7 +1527,7 @@
   /* ------------------------------------------------------------ rendering note types */
   FX.extendTypeBody?.((n) => {
     const m = n.meta || {};
-    if (n.type === 'chart') return `<div class="ai-chartbox">${R.chartSvg(m.chart || {}, { w: Math.max(160, n.w - 24), h: Math.max(90, n.h - 84) })}</div>`;
+    if (n.type === 'chart') return `<div class="ai-chartbox">${R.chartSvg(m.chart || {}, { w: Math.max(160, (+n.w || 340) - 24), h: Math.max(90, (+n.h || 250) - 84) })}</div>`;
     if (n.type === 'sketch' && m.sketch) return `<div class="ai-sketchbox">${sketchSvg(m.sketch)}</div>`;
     if (n.type === 'image') return `<div class="thumb clip ai-imgbox">${m.dataUrl ? `<img class="pd-img-thumb" src="${esc(m.dataUrl)}" alt="${esc(n.title)}"/>` : icon('image')}</div><input class="pd-mini-in" data-note-field="body" value="${esc(n.body)}" placeholder="Caption…"/>`;
     if (n.type === 'model3d') return `<div class="thumb clip ai-imgbox">${m.dataUrl ? `<img class="pd-img-thumb" src="${esc(m.dataUrl)}" alt="${esc(n.title)}"/>` : icon('cube')}<button type="button" class="btn ai-3d-btn" data-ai3d>${icon('cube', 's12')}Turn in 3D</button></div>`;
@@ -1248,18 +1538,18 @@
     const notes = `<section><div class="sec-h">Notes</div><textarea class="field" data-vf="body" placeholder="Add notes…">${esc(n.body)}</textarea></section>`;
     if (n.type === 'chart') {
       const c = R.normalizeChart(m.chart || {});
-      return `<div class="vs ${lg ? 'lg' : ''}" data-ai-chart="${n.id}">
+      return `<div class="vs ${lg ? 'lg' : ''}" data-ai-chart="${esc(n.id)}">
         <div class="ai-chart-big">${R.chartSvg(c, { w: lg ? 760 : 560, h: lg ? 400 : 320 })}</div>
         <section><div class="sec-h">Chart type</div><div class="sd-cats">${R.CHART_TYPES.map((t) => `<button type="button" class="sd-pill" data-ai-ctype="${t}" aria-pressed="${c.type === t}">${{ bar: 'Bars', hbar: 'Horizontal bars', line: 'Line', area: 'Area', pie: 'Pie', doughnut: 'Doughnut' }[t]}</button>`).join('')}</div></section>
         <section><div class="sec-h">Data</div><textarea class="field mono ai-cdata" data-ai-cdata rows="8" spellcheck="false">${esc(R.chartToCSV(c))}</textarea><div class="cap">One row per label; each column after the first is a series. Pie charts use the first series. Paste from a spreadsheet too.</div></section>
         ${notes}</div>`;
     }
-    if (n.type === 'sketch' && m.sketch) return `<div class="vs ${lg ? 'lg' : ''}"><div class="ai-sketch-big">${sketchSvg(m.sketch)}</div><div class="sd-choice"><button type="button" class="btn" data-ai-paper="${n.id}">${icon('pen', 's16')}Draw on the paper (to erase or add to it)</button></div>${notes}</div>`;
-    if (n.type === 'image') return `<div class="vs ${lg ? 'lg' : ''}"><div class="clipimg" style="padding:8px;background:var(--surface-2)"><img src="${esc(m.dataUrl || '')}" alt="${esc(n.title)}" style="max-width:100%;max-height:${lg ? 620 : 420}px;border-radius:8px;object-fit:contain"/></div><div class="cap">${esc(m.ai ? `Made on this device with ${m.ai.model || 'AI'}: ${m.ai.prompt || ''}` : m.dimensions || '')}</div><div class="sd-choice"><button type="button" class="btn" data-ai-var="${n.id}">${icon('refresh', 's16')}New variation</button><a class="btn" href="${esc(m.dataUrl || '')}" download="${esc((n.title || 'picture').slice(0, 60))}.jpg">${icon('download', 's16')}Download</a></div>${notes}</div>`;
-    if (n.type === 'model3d') return `<div class="vs ${lg ? 'lg' : ''}"><div class="clipimg" style="padding:8px;background:var(--surface-2)"><img src="${esc(m.dataUrl || '')}" alt="${esc(n.title)}" style="max-width:100%;max-height:${lg ? 560 : 380}px;border-radius:8px;object-fit:contain"/></div><div class="cap">${m.scene?.parts?.length || 0} parts · ${esc(m.ai?.prompt || '')}</div><div class="sd-choice"><button type="button" class="btn primary" data-ai3d-open="${n.id}">${icon('cube', 's16')}Turn in 3D and download</button></div>${notes}</div>`;
+    if (n.type === 'sketch' && m.sketch) return `<div class="vs ${lg ? 'lg' : ''}"><div class="ai-sketch-big">${sketchSvg(m.sketch)}</div><div class="sd-choice"><button type="button" class="btn" data-ai-paper="${esc(n.id)}">${icon('pen', 's16')}Draw on the paper (to erase or add to it)</button></div>${notes}</div>`;
+    if (n.type === 'image') return `<div class="vs ${lg ? 'lg' : ''}"><div class="clipimg" style="padding:8px;background:var(--surface-2)"><img src="${esc(m.dataUrl || '')}" alt="${esc(n.title)}" style="max-width:100%;max-height:${lg ? 620 : 420}px;border-radius:8px;object-fit:contain"/></div><div class="cap">${esc(m.ai ? `Made on this device with ${m.ai.model || 'AI'}: ${m.ai.prompt || ''}` : m.dimensions || '')}</div><div class="sd-choice"><button type="button" class="btn" data-ai-var="${esc(n.id)}">${icon('refresh', 's16')}New variation</button><a class="btn" href="${esc(m.dataUrl || '')}" download="${esc((n.title || 'picture').slice(0, 60))}.jpg">${icon('download', 's16')}Download</a></div>${notes}</div>`;
+    if (n.type === 'model3d') return `<div class="vs ${lg ? 'lg' : ''}"><div class="clipimg" style="padding:8px;background:var(--surface-2)"><img src="${esc(m.dataUrl || '')}" alt="${esc(n.title)}" style="max-width:100%;max-height:${lg ? 560 : 380}px;border-radius:8px;object-fit:contain"/></div><div class="cap">${+(m.scene?.parts?.length) || 0} parts · ${esc(m.ai?.prompt || '')}</div><div class="sd-choice"><button type="button" class="btn primary" data-ai3d-open="${esc(n.id)}">${icon('cube', 's16')}Turn in 3D and download</button></div>${notes}</div>`;
     if ((n.type === 'voice' || n.type === 'audio') && m.transcript?.segments?.length) {
       const segs = m.transcript.segments;
-      const sec = `<section class="ai-transcript" data-ai-tr="${n.id}"><div class="sec-h">Transcript with times · ${esc(langName(m.transcript.lang || ''))}${m.transcript.model ? ` · ${esc(m.transcript.model)}` : ''}</div>${segs.map((s) => `<button type="button" data-ai-seek="${s.s}"><span class="mono">${R.fmtTime(s.s)}</span>${esc(s.t)}</button>`).join('')}</section>`;
+      const sec = `<section class="ai-transcript" data-ai-tr="${esc(n.id)}"><div class="sec-h">Transcript with times · ${esc(langName(m.transcript.lang || ''))}${m.transcript.model ? ` · ${esc(m.transcript.model)}` : ''}</div>${segs.map((s) => `<button type="button" data-ai-seek="${esc(+s.s || 0)}"><span class="mono">${esc(R.fmtTime(+s.s || 0))}</span>${esc(s.t)}</button>`).join('')}</section>`;
       const html = base(n, lg);
       return /<\/div>\s*$/.test(html) ? html.replace(/<\/div>\s*$/, `${sec}</div>`) : html + sec;
     }
@@ -1296,7 +1586,7 @@
   function redrawChart(box, n) {
     const big = $('.ai-chart-big', box), lg = box.classList.contains('lg');
     if (big) big.innerHTML = R.chartSvg(n.meta.chart, { w: lg ? 760 : 560, h: lg ? 400 : 320 });
-    const card = $(`.note[data-id="${n.id}"] .ai-chartbox`); if (card) card.innerHTML = R.chartSvg(n.meta.chart, { w: Math.max(160, n.w - 24), h: Math.max(90, n.h - 84) });
+    const card = $(`.note[data-id="${CSS.escape(String(n.id))}"] .ai-chartbox`); if (card) card.innerHTML = R.chartSvg(n.meta.chart, { w: Math.max(160, (+n.w || 340) - 24), h: Math.max(90, (+n.h || 250) - 84) });
     save();
   }
 
@@ -1305,7 +1595,7 @@
     if ($('#ai-btn')) return;
     const b = document.createElement('button');
     b.className = 'ib'; b.id = 'ai-btn'; b.type = 'button';
-    b.setAttribute('aria-label', 'AI on this device (A)'); b.title = 'AI on this device (A)';
+    b.setAttribute('aria-label', 'AI (A)'); b.title = 'AI (A)';
     b.innerHTML = icon('sparkle');
     b.addEventListener('click', () => open());
     const sync = $('#sync-btn'); if (sync) sync.parentNode.insertBefore(b, sync);
@@ -1318,7 +1608,9 @@
     chartSvgOf: (n) => (n.meta?.chart ? R.chartSvg(n.meta.chart, { w: 640, h: 400 }).replace('<svg class="ai-chart" ', '<svg ').replace(/(<svg[^>]*>)/, '$1<rect width="100%" height="100%" fill="#ffffff"/>') : ''),
     sketchSvgOf: (n) => { const k = n.meta?.sketch; return k ? `<svg xmlns="http://www.w3.org/2000/svg" width="${k.w}" height="${k.h}" viewBox="0 0 ${k.w} ${k.h}"><rect width="100%" height="100%" fill="#ffffff"/>${A.inkLayer(k.strokes).replace(/ class="hl"/g, '')}</svg>` : ''; },
     state: st, cfg, dev, inst, refreshInstalled, ensureSpeech, ensureText, ensureImage, chat, models: KINDS,
-    addNoteItems: (f) => extraItems.push(f), chatJSON, msgs, noteText, run, textResult, checklistResult, addChecklist, cloud, cloudOn, SCHEMA,
+    addNoteItems: (f) => extraItems.push(f), addPlanItems: (f) => planItems.push(f),
+    chatJSON, msgs, noteText, run, textResult, checklistResult, addChecklist, cloudOn, cloudName, madeBy, copy, outVal, cleanTasks: R.cleanTasks, SCHEMA,
+    // The cloud settings (with the API key) are not exposed here: other scripts get cloudOn() and cloudName() only.
   };
   A.renderAll();
 })();

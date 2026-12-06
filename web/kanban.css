@@ -49,6 +49,10 @@
 .kb-title { flex: 1; min-width: 0; font-weight: 600; font-size: 13.5px; line-height: 1.35; overflow-wrap: anywhere; }
 .kb-title.empty { color: var(--ink-3); font-weight: 500; }
 .kb-type { color: var(--ink-3); flex-shrink: 0; display: inline-flex; margin-top: 1px; }
+/* Card options: shows on hover or keyboard focus, always on touch screens (no hover there). */
+.kb-card-top .kb-cardmenu { width: 22px; height: 22px; margin: -2px -4px 0 -4px; color: var(--ink-3); opacity: 0; flex-shrink: 0; }
+.kb-card:hover .kb-cardmenu, .kb-card:focus-within .kb-cardmenu, .kb-cardmenu:focus-visible { opacity: 1; }
+@media (hover: none) { .kb-card-top .kb-cardmenu { opacity: .75; } }
 .kb-card.is-done .kb-title { text-decoration: line-through; color: var(--ink-3); }
 .kb-card.is-done { opacity: .72; }
 .kb-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-height: 150px; overflow: hidden; }
@@ -100,7 +104,7 @@
 .kb-chip.due.late { color: #fff; background: #B42318; border-color: #B42318; }
 
 /* dragging */
-.kb-ghost { position: fixed; left: 0; top: 0; z-index: 200; pointer-events: none; opacity: .95; box-shadow: 0 16px 40px rgba(0,0,0,.25); margin: 0; overflow: hidden; }
+.kb-ghost { position: fixed; left: 0; top: 0; z-index: var(--z-drag); pointer-events: none; opacity: .95; box-shadow: 0 16px 40px rgba(0,0,0,.25); margin: 0; overflow: hidden; }
 .kb-placeholder { opacity: .35; outline: 2px dashed var(--accent); outline-offset: -2px; }
 .kb-placeholder > * { visibility: hidden; }
 body.kb-dragging, body.kb-dragging * { cursor: grabbing !important; }
@@ -113,13 +117,13 @@ body.kb-dragging, body.kb-dragging * { cursor: grabbing !important; }
 .sv-gempty { padding: 6px 0 0; font-size: 13px; }
 
 /* ---------------------------------------------------------------- canvas: column chips */
-.col-chips { position: absolute; left: 10px; top: -11px; display: flex; gap: 4px; z-index: 3; pointer-events: none; }
+.col-chips { position: absolute; left: 10px; top: -11px; display: flex; gap: 4px; z-index: var(--z-local-2); pointer-events: none; }
 .col-chip { --kc: var(--ink-3); pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 99px; font: inherit; font-size: 11px; font-weight: 600;
   color: var(--kc); background: var(--surface); border: 1px solid color-mix(in srgb, var(--kc) 40%, var(--line)); box-shadow: 0 1px 3px rgba(0,0,0,.08); white-space: nowrap; }
 button.col-chip { cursor: pointer; }
 button.col-chip:hover { background: color-mix(in srgb, var(--kc) 10%, var(--surface)); }
 .col-chip.none { color: var(--ink-3); font-weight: 500; opacity: 0; transition: opacity .15s; }
-.note:hover .col-chip.none, .note.selected .col-chip.none { opacity: 1; }
+.note:hover .col-chip.none, .note.selected .col-chip.none, .note:focus-within .col-chip.none, .col-chip:focus-visible { opacity: 1; }
 .col-chip.due { color: var(--ink-2); font-weight: 500; }
 .col-chip.due.late { color: #fff; background: #B42318; border-color: #B42318; }
 .col-chip.done { color: #0B7342; }
@@ -166,15 +170,16 @@ button.col-chip:hover { background: color-mix(in srgb, var(--kc) 10%, var(--surf
 #fence-btn.active { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
 /* With frames on, the column chip is only needed when a note is hovered or selected. */
 body.fences-on .col-chip[data-colchip]:not(.none) { opacity: 0; transition: opacity .15s; }
-body.fences-on .note:hover .col-chip[data-colchip], body.fences-on .note.selected .col-chip[data-colchip] { opacity: 1; }
+body.fences-on .note:hover .col-chip[data-colchip], body.fences-on .note.selected .col-chip[data-colchip], body.fences-on .note:focus-within .col-chip[data-colchip] { opacity: 1; }
 @media (max-width: 719px) { .fence-handle { opacity: .8; } }
 
 /* ---------------------------------------------------------------- richer checklist items (tasks.js) */
 .pd-cl-item { display: flex; flex-direction: column; }
 .pd-cl-grip { flex: none; width: 12px; display: inline-grid; place-items: center; color: var(--ink-3); cursor: grab; opacity: 0; touch-action: none; margin-right: -3px; }
-.pd-cl-row:hover .pd-cl-grip { opacity: .7; }
+.pd-cl-row:hover .pd-cl-grip, .pd-cl-row:focus-within .pd-cl-grip { opacity: .7; }
 .pd-cl-row .pd-task-more { width: 18px; height: 18px; border: 0; border-radius: 4px; background: transparent; color: var(--ink-3); display: none; place-items: center; padding: 0; }
-.pd-cl-row:hover .pd-task-more { display: inline-grid; }
+/* The item menu button shows on hover, and while the keyboard is in the row (so Tab can reach it). */
+.pd-cl-row:hover .pd-task-more, .pd-cl-row:focus-within .pd-task-more { display: inline-grid; }
 .pd-cl-row .pd-task-more:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .pd-cl-row.sub { padding-left: 30px; min-height: 21px; }
 .pd-cl-row.sub .pd-task-in { font-size: 12px; }
@@ -185,7 +190,7 @@ body.fences-on .note:hover .col-chip[data-colchip], body.fences-on .note.selecte
 .pd-cl-due.late, .vt-due.late { color: var(--danger); font-weight: 600; }
 .pd-cl-tag, .vt-tag { color: #7C3AED; }
 .pd-cl-subn, .vt-subn { font-variant-numeric: tabular-nums; }
-.pd-cl-ghost { position: fixed; left: 0; top: 0; z-index: 9999; pointer-events: none; max-width: 260px; padding: 6px 10px; border-radius: 8px;
+.pd-cl-ghost { position: fixed; left: 0; top: 0; z-index: var(--z-drag); pointer-events: none; max-width: 260px; padding: 6px 10px; border-radius: 8px;
   background: var(--surface); border: 1px solid var(--line-2); box-shadow: 0 8px 24px rgba(16,24,40,.16); font-size: 12.5px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pd-cl-ghost::after { content: attr(data-hint); display: block; font-size: 10.5px; color: var(--ink-3); margin-top: 2px; }
 .pd-cl-ghost.out { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), 0 8px 24px rgba(16,24,40,.16); }
@@ -200,5 +205,7 @@ body.fences-on .note:hover .col-chip[data-colchip], body.fences-on .note.selecte
 .vsub-in { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; font-size: 15px; color: var(--ink); }
 .vsub.done .vsub-in { color: var(--ink-3); text-decoration: line-through; }
 .vsub [data-vsub-del] { opacity: 0; }
-.vsub:hover [data-vsub-del] { opacity: 1; }
+.vsub:hover [data-vsub-del], .vsub:focus-within [data-vsub-del] { opacity: 1; }
 @media (hover: none) { .pd-cl-grip { opacity: .5; } .pd-cl-row .pd-task-more { display: inline-grid; } .vsub [data-vsub-del] { opacity: .6; } }
+/* the item menu button shows while the row has keyboard focus, not only on hover */
+.pd-cl-row:focus-within .pd-task-more { display: inline-grid; }

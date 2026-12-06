@@ -2,9 +2,17 @@
 
 An infinite, borderless desk for dumping thoughts, files, voice memos, web snapshots and tasks. It is one installable web app (PWA) for desktop and mobile, works offline, and can sync between your devices through your own Google Drive or OneDrive. There are no PaperDesk accounts and no server of ours in between.
 
+![The desk: notes of every kind on an endless sheet of paper, linked by lines](docs/screenshots/desk.png)
+
+| Kanban board | Dark slate theme | Phone |
+| --- | --- | --- |
+| ![The same notes as Kanban cards in Inbox, To do, Doing and Done](docs/screenshots/kanban.png) | ![The desk in the dark theme](docs/screenshots/dark.png) | ![PaperDesk on a phone](docs/screenshots/phone.png) |
+
+The screenshots show the example desk a fresh copy starts with; `node tools/screenshots.mjs` takes them again (with the local server running).
+
 ## Get started
 
-1. Open **https://691144.github.io/paperdesk/** (once published).
+1. Open **https://paperdesk-app.vercel.app/** (or run it locally, see the end of this file). If you used the old address, `691144.github.io/paperdesk`, open it once and click **Move my desks** in the banner (see [Moving from the old address](#moving-from-the-old-address)).
 2. Install it:
    - **Windows / Mac / Linux (Edge or Chrome):** click the install icon in the address bar, or **Install App** in the top bar.
    - **Android (Chrome):** menu → **Install app** / **Add to Home screen**.
@@ -135,6 +143,15 @@ In the details view you can edit **due date, priority, column and tags** right i
 
 **Saved views**: the layers button in the top bar saves the current setup under a name and applies it later with one click. A view remembers the layout (canvas, Kanban, grid, list…), the search text, the Type and Badge filters, sort, group and scope, and for Kanban the column filter, grouping and Hide done. Applying one changes the desk you are on. Saved views are kept on this device and are not synced.
 
+## Badges, tags and one set of fields
+
+Badges are a quick way to set things that are stored once, on the note:
+
+- **Urgent** is priority High, **Verified** is Done (and moves the card to the Done column), and the other labels (Raised, Deadline, Review, Follow up, Question, Flagged, Significant) are ordinary tags (`raised`, `deadline`, `review`, `follow-up`, `question`, `flagged`, `significant`) that keep their icon and colour. So the badge filter, `tag:` search, the Kanban tag filter, the Details list and Send all see the same thing.
+- **Star**, **Pin** and **Circle** stay as flags on the note.
+- Calendar, invitation and reminder notes keep their own editors, but their date and time also show up as the note's due date, so the Agenda, search and Send include them, and moving one anywhere moves it everywhere.
+- Files you add (pictures, PDFs, voice memos) are saved once on this device, not copied into every undo step.
+
 ## Priority, repeats and due dates
 
 Notes and checklist items can have a **priority** (High, Medium, Low), a **due date** and a **repeat**. Use the right-click menu or an item's ⋯ menu:
@@ -168,7 +185,7 @@ The palette button in the top bar (or a note's colour button, or right-click →
 
 ## AI on this device
 
-Press **A** (or the sparkle button in the top bar) for the AI panel, **D** to dictate a note, or use the sparkle button on a note for actions on that note. Everything runs in the browser on your own device: notes, recordings and prompts are never sent anywhere, unless you turn on the optional cloud model (below). The first time, choose models under **Models & settings**; each downloads once from Hugging Face (the AI code from jsDelivr), is stored in the browser, and then works offline.
+Press **A** (or the sparkle button in the top bar) for the AI panel, **D** to dictate a note, or use the sparkle button on a note for actions on that note. Everything runs in the browser on your own device: notes, recordings and prompts are never sent anywhere, unless you turn on the optional cloud model (below). The first time, choose models under **Models & settings**; each downloads once from Hugging Face, is stored in the browser, and then works offline. The AI code itself is part of the app.
 
 | Feature | Model | Download |
 | --- | --- | --- |
@@ -186,7 +203,7 @@ Press **A** (or the sparkle button in the top bar) for the AI panel, **D** to di
 
 ### Claude (optional cloud model)
 
-**Models & settings → Cloud model** lets the text features (writing help, checklists, charts, diagrams, task planning, questions about the desk) use Claude instead of the on-device model: tick *Use Claude for text* and paste your own Anthropic API key (from the Claude Console). Choose Claude Opus 5.5 (the default), Sonnet 5.5 or Haiku 5.5, and an effort level (*Low* is fastest). *Test the key* checks it. When it is on, the text of the note or desk for each request goes to Anthropic; speech to text and pictures stay on the device. The key is kept in this browser only: it is not synced and not in backups. The Anthropic library loads from jsDelivr the first time. Opus and Sonnet requests turn on Anthropic's server-side fallback, so a request one model declines can be answered by a suitable fallback model in the same call.
+**Models & settings → Cloud model** lets the text features (writing help, checklists, charts, diagrams, task planning, questions about the desk) use Claude instead of the on-device model: tick *Use Claude for text* and paste your own Anthropic API key (from the Claude Console). Choose Claude Opus 5.5 (the default), Sonnet 5.5 or Haiku 5.5, and an effort level (*Low* is fastest). *Test the key* checks it. When it is on, the text of the note or desk for each request goes to Anthropic; speech to text and pictures stay on the device. The key is kept in this browser only: it is not synced and not in backups. The official Anthropic library is part of the app (bundled in `web/vendor`). Opus and Sonnet requests turn on Anthropic's server-side fallback, so a request one model declines can be answered by a suitable fallback model in the same call.
 
 
 ### Other cloud providers
@@ -199,30 +216,30 @@ In **Models & settings → Cloud model**, *Provider* also offers **OpenAI-compat
 
 ## Search inside PDFs and pictures
 
-The text inside a PDF is read automatically a moment after you add it, so search, *Ask my notes* and the AI actions find it. For a picture or a scanned PDF, open the note's sparkle menu and choose **Read text (OCR)** (first 10 pages of a PDF); *Show extracted text…* lets you see or forget it. Reading happens on your device; only the reader code and language data (about 10 MB, once) come from jsDelivr. Files over 4.5 MB are kept only for the current session, as before.
+The text inside a PDF is read automatically a moment after you add it, so search, *Ask my notes* and the AI actions find it. For a picture or a scanned PDF, open the note's sparkle menu and choose **Read text (OCR)** (first 10 pages of a PDF); *Show extracted text…* lets you see or forget it. Reading happens on your device, and the reader code and language data (English, Greek, German, French, Spanish, Italian) are part of the app. Files over 4.5 MB are kept only for the current session, as before.
 
 ## One-time setup for whoever hosts PaperDesk
 
 Sync needs one public client ID from Google and one from Microsoft. They are not secrets. Put them in [web/config.js](web/config.js). Until then, people can paste their own IDs under **Sync → Use your own client ID**.
 
-The examples use the published address `https://691144.github.io/paperdesk/`; add `http://localhost:8080/` too for local testing.
+The examples use the published address `https://paperdesk-app.vercel.app/`; add `http://localhost:8080/` too for local testing. Keep the old `https://691144.github.io/paperdesk/` entries for a while, so people can still sync there before they move.
 
 **Google Drive** ([Google Cloud Console](https://console.cloud.google.com/))
 1. Create a project, then **APIs & Services → Library → Google Drive API → Enable**.
-2. **Google Auth Platform → Branding:** app name *PaperDesk*, support email, home page `https://691144.github.io/paperdesk/`, privacy policy `https://691144.github.io/paperdesk/privacy.html`.
+2. **Google Auth Platform → Branding:** app name *PaperDesk*, support email, home page `https://paperdesk-app.vercel.app/`, privacy policy `https://paperdesk-app.vercel.app/privacy.html`.
 3. **Audience:** *External*. While it says *Testing*, only the accounts you add as test users can connect (up to 100). Choose **Publish app** to open it to everyone; the only permission used is `drive.appdata`, which Google does not treat as sensitive.
 4. **Data access → Add scopes:** `https://www.googleapis.com/auth/drive.appdata`.
-5. **Clients → Create client → Web application.** Authorized JavaScript origins: `https://691144.github.io` and `http://localhost:8080`. Authorized redirect URIs: `https://691144.github.io/paperdesk/` and `http://localhost:8080/`.
+5. **Clients → Create client → Web application.** Authorized JavaScript origins: `https://paperdesk-app.vercel.app` and `http://localhost:8080`. Authorized redirect URIs: `https://paperdesk-app.vercel.app/` and `http://localhost:8080/`.
 6. Copy the client ID into `googleClientId` in `web/config.js`.
 
 **OneDrive** ([Microsoft Entra admin center](https://entra.microsoft.com/) → App registrations; a free Azure account works if you only have a personal Microsoft account)
-1. **New registration:** name *PaperDesk*; supported account types **Accounts in any organizational directory and personal Microsoft accounts**; redirect URI platform **Single-page application (SPA)**: `https://691144.github.io/paperdesk/`.
+1. **New registration:** name *PaperDesk*; supported account types **Accounts in any organizational directory and personal Microsoft accounts**; redirect URI platform **Single-page application (SPA)**: `https://paperdesk-app.vercel.app/`.
 2. **Authentication:** add a second SPA redirect URI `http://localhost:8080/`.
 3. **API permissions → Add → Microsoft Graph → Delegated:** `Files.ReadWrite.AppFolder`, `offline_access`, `openid`, `profile`.
 4. Copy the **Application (client) ID** into `microsoftClientId` in `web/config.js`.
 5. Optional: complete *publisher verification* to remove the "unverified" label people see when approving.
 
-Push the change and the site updates in a minute or two.
+Push the change and the site updates in a minute or two (see [Hosting](#hosting)).
 
 ## What's where
 
@@ -237,7 +254,17 @@ Push the change and the site updates in a minute or two.
 | `web/tasks.js` | Checklist items with due dates, tags and subtasks; drag an item out to make a card |
 | `web/ai-tasks.js` | Task planning with AI: subtasks, how-to guides, task results, a column from a goal, more cards |
 | `web/izzy-import.js` | Imports an IzzyTasks board export into a new desk |
-| `web/freeboard_features.js` / `.css` | Rich note types, context menus, voice recording, screen clips, files & backup dialog |
+| `web/freeboard_features.js` / `.css` | Rich note types, voice recording, screen clips, reminders, files & backup dialog |
+| `web/reminder-core.js` | When a reminder note rings (no browser APIs; tested in Node) |
+| `web/markdown.js` | Markdown to safe HTML for cards and Quick Look (no browser APIs; tested in Node) |
+| `web/notelinks.js`, `notelinks.css` | Markdown on cards, `[[Note title]]` links and the picker, backlinks, renaming |
+| `web/search-core.js` | Search operators such as `tag:` `due:` `is:` `type:` (no browser APIs; tested in Node) |
+| `web/search.js` | Connects the search box to the operators |
+| `web/views.js`, `views.css` | Sort, group and scope for Grid, List and Details, and editable cells in Details |
+| `web/savedviews.js` | Saved views: a named layout, filters, sort, grouping and scope |
+| `web/plan-core.js` | Priority, repeats and due-date urgency rules (no browser APIs; tested in Node) |
+| `web/planning.js`, `planning.css` | Priority, repeats and Move to tomorrow on notes and checklist items |
+| `web/agenda.js`, `agenda.css` | Agenda and month calendar of everything with a due date |
 | `web/sync-core.js` | Three-way merge and the sync loop (no browser APIs; tested in Node) |
 | `web/sync-cloud.js` | Google Drive and OneDrive sign-in and storage |
 | `web/sync.js` | When to sync, applying changes, the Sync dialog and top-bar status |
@@ -251,16 +278,22 @@ Push the change and the site updates in a minute or two.
 | `web/ai-asr-worker.js`, `ai-llm-worker.js`, `ai-image-worker.js` | Background threads for Whisper (transformers.js), the language model (WebLLM) and SD-Turbo (ONNX Runtime) |
 | `web/ai-store.js` | Model files in the browser's private file system |
 | `web/launch.js`, `capture.js`, `capture.css` | App shortcuts (Dictate, Camera), the Android share target, and the phone Add sheet |
-| `web/kanban-phone.js`, `.css` | Phone Kanban: menus as bottom sheets and the column jump strip |
+| `web/kanban-phone.js`, `kanban-phone.css` | Phone Kanban: menus as bottom sheets and the column jump strip |
 | `web/retrieve-core.js` | Word-ranking search that picks notes for "Ask my notes" (no browser APIs; tested in Node) |
 | `web/doctext.js` | Reads text from PDFs and pictures (pdf.js, Tesseract OCR) so search finds it |
 | `web/focus.js`, `focus.css` | Focus mode for writing long text notes |
-| `web/config.js` | Public client IDs |
+| `web/config.js` | Public client IDs, the app's address and the old one it moved from |
+| `web/move.js` | At the old address: the "PaperDesk has moved" banner and the hand-over of desks to the new one |
+| `web/vendor/`, `web/fonts/` | Third-party libraries and the Geist fonts, copied by `tools/vendor.mjs`; `vendor/manifest.json` lists every file with its SHA-256 |
+| `tools/screenshots.mjs`, `docs/screenshots/` | The README screenshots, taken with headless Edge or Chrome |
+| `tools/vendor.mjs` | Copies the libraries and fonts from npm at pinned versions (see [Third-party code](#third-party-code)) |
+| `vercel.json` | Hosting: serves `web/`, runs the tests before each deploy, sends the security headers |
 | `web/sw.js` | Offline support; app files load network-first so updates arrive on the next launch |
+| `web/manifest.json` | Install details: name, icons, app shortcuts, share target |
 | `web/privacy.html` | Privacy page |
 | `tests/` | `node --test tests/*.test.js` |
-| `.github/workflows/pages.yml` | Runs the tests and publishes `web/` to GitHub Pages on every push to `main` |
-| `PaperDesk.vbs`, `serve_pwa.ps1`, … | Running the app locally from this folder (see below) |
+| `.github/workflows/pages.yml` | Runs the tests and publishes `web/` to the old GitHub Pages address on every push to `main` (it shows the move banner) |
+| `PaperDesk.vbs`, `PaperDesk_PWA.ps1`, `serve_pwa.ps1`, `*.bat` | Running the app locally from this folder (see below) |
 | `_archive_flutter/` | The retired Flutter app (kept locally, not published) |
 
 ## Keyboard shortcuts
@@ -296,4 +329,41 @@ Mouse and touch: the scroll wheel zooms around the cursor; drag on empty paper t
 node --test tests/*.test.js
 ```
 
-To run from this folder without the hosted site: double-click `PaperDesk.vbs` (starts a local server hidden, opens the app, stops the server when you close it), or `Start_PaperDesk_PWA.bat` to serve it on your Wi-Fi for a phone. Sign-in works locally at `http://localhost:8080/` once that address is registered as above. Data saved at a local address is separate from the hosted site's; move it with **Sync** or **Files & backup**.
+To run from this folder without the hosted site:
+
+- Double-click `PaperDesk.vbs`. It starts a local server hidden (it stops by itself after 30 idle minutes) and opens `http://localhost:8080` in an app window of your normal Edge or Chrome profile, so it shares desks with the app if you installed it from that address. (Older versions used a private browser profile; run `PaperDesk_PWA.ps1 -LegacyProfile` to open it and export those desks with **Files & backup**.)
+- Or run `Start_PaperDesk_PWA.bat` to start the server in a window. It listens on this PC only. `Install_PWA_Autostart.bat` starts it hidden at every sign-in.
+- The server always uses port 8080 and does not move to another port if 8080 is busy: a different port is a different address, with its own empty desks, and sign-in would fail there. Problems are written to `%LOCALAPPDATA%\PaperDesk\server.log`.
+
+Sign-in works locally at `http://localhost:8080/` once that address is registered as above. Data saved at a local address is separate from the hosted site's; move it with **Sync** or **Files & backup**.
+
+### Trying it on a phone over Wi-Fi
+
+`Start_PaperDesk_PWA.bat -Lan` (from a command prompt) also listens on your network and prints an address like `http://192.168.1.20:8080`; Windows may ask to allow it through the firewall. Browsers treat a plain `http://` address that is not `localhost` as **not secure**, so on the phone PaperDesk can only be looked at: it cannot be installed, cannot work offline (no service worker), cannot sync or sign in, and the microphone and camera may be blocked. For real use on a phone, open the published `https://` address instead. Anyone on the same network can reach the server while `-Lan` is on, so stop it when you are done.
+
+## Hosting
+
+PaperDesk is served by Vercel at **https://paperdesk-app.vercel.app/**, its own origin. (Browsers keep saved data per *origin*; at the old address, `https://691144.github.io`, every GitHub Pages project of that account shared PaperDesk's storage, including sign-in tokens and API keys.)
+
+- `vercel.json` serves `web/` with no build; the build step runs the tests, so a failing test stops the deploy. It also sends the security policy as a header (the same as in `index.html`, plus `frame-ancestors 'none'`), `nosniff`, a referrer policy, a permissions policy, `no-cache` for `sw.js` and a one-year cache for `web/vendor/` (whose folders are named with exact versions). It must not send `Cross-Origin-Opener-Policy`: the move hand-over needs `window.opener`.
+- The Vercel project `paperdesk` is connected to this GitHub repository: every push to `main` deploys to production, and other branches get preview addresses. Deploy by hand with `npx vercel deploy --prod`.
+- A custom domain can be added later under the Vercel project's **Settings → Domains**; then add it to `appUrl` in `web/config.js` (moving the current one to `oldOrigins`), to the sign-in registrations above, and to `privacy.html`.
+
+### Moving from the old address
+
+The GitHub Pages site keeps running and shows a banner: **PaperDesk has moved**. **Move my desks** opens the new address, which receives all desks (files included) and asks before replacing what is there. The two windows talk only to each other: each accepts messages only from the other's exact origin, from the window it opened or was opened by, with a one-time code. If the new address opens without a link back (an installed app on a phone often opens links in another browser), the banner offers **Save desks to a file**, and the new address asks you to open that file. Sign-ins, API keys and AI models are not copied: sign in to sync and download models again at the new address. Installed apps need installing again from the new address.
+
+## Third-party code
+
+Everything the app runs is served with it; nothing loads from a CDN. `node tools/vendor.mjs` fetches each library from npm at an exact version (npm checks the registry's integrity hash), copies only the files the app uses into `web/vendor/<name>@<version>/` with their licences, minifies three.js and bundles the Anthropic SDK with esbuild, copies the Geist fonts into `web/fonts/`, and writes `web/vendor/manifest.json`. `tests/vendor.test.js` checks every file against the manifest and that no app file names a CDN. To update a library, change its version in `tools/vendor.mjs` and in the paths that use it, run the script and the tests, and check the feature in a browser.
+
+| Library | Version | Used for |
+| --- | --- | --- |
+| three.js | 0.186.1 | 3D notes |
+| pdf.js | 6.5.438 | Text in PDFs, OCR of scans |
+| Tesseract.js (+ core, 6 languages) | 7.0.0 | Text in pictures (OCR) |
+| transformers.js | 4.3.1 | Speech to text; the picture model's tokenizer |
+| ONNX Runtime Web | 1.31.1, and the 1.31.0 dev build transformers.js carries | Pictures; speech to text |
+| WebLLM | 0.2.86 | Writing help on the device |
+| Anthropic SDK | 1.17.0 | The optional Claude connection |
+| Geist, Geist Mono | 1.9.2 | Fonts |

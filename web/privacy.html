@@ -18,7 +18,7 @@
 <body>
 <main>
   <h1>PaperDesk privacy</h1>
-  <p class="muted">Last updated 11 November 2026</p>
+  <p class="muted">Last updated 6 December 2026</p>
 
   <h2>Short version</h2>
   <p>PaperDesk has no accounts, no servers of its own, no analytics and no ads. Your desks stay on your device. If you turn on sync, they are stored in your own Google Drive or OneDrive, and only you can see them.</p>
@@ -47,12 +47,23 @@
   <h2>AI on this device</h2>
   <ul>
     <li>Speech to text, writing help and pictures run inside your browser on your own device. Your notes, recordings and prompts are never sent to PaperDesk or anyone else.</li>
-    <li>When you turn on an AI feature, its model files are downloaded once from Hugging Face (<code>huggingface.co</code>) and the AI code from jsDelivr (<code>cdn.jsdelivr.net</code>). These requests contain no note content. The files are stored in your browser's storage for this site, and you can delete them under AI → Models &amp; settings.</li>
+    <li>When you turn on an AI feature, its model files are downloaded once from Hugging Face (<code>huggingface.co</code>); the writing model's small runtime file comes from GitHub (<code>raw.githubusercontent.com</code>). The AI code itself is part of PaperDesk. These requests contain no note content. The files are stored in your browser's storage for this site, and you can delete them under AI → Models &amp; settings.</li>
     <li>PaperDesk does not use the browser's built-in speech recognition, which in some browsers sends audio to an online service.</li>
   </ul>
 
+  <h2>Optional cloud AI</h2>
+  <ul>
+    <li>If you add your own API key under AI settings → Cloud model, the text of the notes you ask about (and your question) is sent to that provider (Anthropic, or the OpenAI-compatible address you entered) to get an answer. Nothing is sent until you press a button that uses it, and the key stays in your browser on that device and is never synced or put in a backup. Use a key with a spending limit.</li>
+  </ul>
+
+  <h2>Other requests the app makes</h2>
+  <ul>
+    <li><b>Fonts and libraries:</b> the fonts and all the code PaperDesk runs (including PDF and text recognition, 3D and the Claude connection) are served with the app itself, so no font or code service sees you use it.</li>
+    <li>Link notes show a letter icon for the site; PaperDesk does not ask any service for site icons or page previews.</li>
+  </ul>
+
   <h2>Hosting</h2>
-  <p>The app's files are served by GitHub Pages. GitHub may keep standard web server logs (such as IP addresses) when the page loads; your notes are never sent to GitHub.</p>
+  <p>The app's files are served by Vercel (<code>paperdesk-app.vercel.app</code>); the old address on GitHub Pages still works and offers to move your desks here. The host may keep standard web server logs (such as IP addresses) when the page loads; your notes are never sent to it.</p>
 
   <h2>Turning it off and deleting data</h2>
   <ul>

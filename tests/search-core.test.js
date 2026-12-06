@@ -1,4 +1,4 @@
-// Run with: node --test tests
+// Run with: node --test tests/*.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const S = require('../web/search-core.js');
@@ -15,7 +15,7 @@ const note = (o) => ({ type: 'text', title: 'x', body: '', badges: [], tasks: []
 const pass = (q, n) => { const p = S.parse(q); return S.matches(p.ops, n, ctx, now); };
 
 test('parse splits operators from free text, with quotes and negation', () => {
-  assert.deepEqual(S.parse('meeting tag:work -is:done'), { text: 'meeting', ops: [{ key: 'tag', val: 'work', neg: false }, { key: 'is', val: 'done', neg: true }] });
+  assert.deepEqual(S.parse('meeting tag:work -is:done'), { text: 'meeting', words: [{ w: 'meeting', neg: false }], ops: [{ key: 'tag', val: 'work', neg: false }, { key: 'is', val: 'done', neg: true }] });
   assert.deepEqual(S.parse('tag:"my tag" "exact phrase"').ops, [{ key: 'tag', val: 'my tag', neg: false }]);
   assert.equal(S.parse('tag:"my tag" "exact phrase"').text, 'exact phrase');
 });
@@ -75,4 +75,48 @@ test('negation and combining operators', () => {
   assert.ok(!pass('-is:done', note({ done: true })));
   assert.ok(pass('tag:work due:<7d -priority:low', note({ tags: ['work'], due: '2026-03-12', priority: 'high' })));
   assert.ok(!pass('tag:work due:<7d -priority:low', note({ tags: ['work'], due: '2026-03-12', priority: 'low' })));
+});
+
+test('free text: words in any order, case and accents ignored, quoted phrases, -word excludes', () => {
+  const m = (q, text) => S.textMatches(S.parse(q).words, text);
+  assert.ok(m('ταξιδι', 'Ταξίδι στην Κρήτη'));
+  assert.ok(m('ΤΑΞΊΔΙ', 'ταξιδι'));
+  assert.ok(m('meeting maria', 'Meeting with Maria about pricing'));
+  assert.ok(!m('meeting maria', 'Meeting with Nikos'));
+  assert.ok(m('"with maria"', 'Meeting with   Maria'));
+  assert.ok(!m('"maria with"', 'Meeting with Maria'));
+  assert.ok(m('meeting -nikos', 'Meeting with Maria'));
+  assert.ok(!m('meeting -nikos', 'Meeting with Nikos'));
+  assert.ok(!m('-"with nikos"', 'Meeting with Nikos'));
+  assert.ok(m('café', 'Cafe on the corner'));
+  assert.ok(m('', 'anything'));
+});
+
+test('a half-typed quoted operator filters nothing and does not become text', () => {
+  const p = S.parse('tag:"my t');
+  assert.deepEqual(p.ops, []);
+  assert.deepEqual(p.words, []);
+  assert.deepEqual(S.parse('tag:"my tag" x').ops, [{ key: 'tag', val: 'my tag', neg: false }]);
+  assert.deepEqual(S.parse('"open phrase').words, [{ w: 'open phrase', neg: false }]);
+});
+
+test('due: and is:late also look at open checklist items, and skip done ones', () => {
+  const list = (items, o = {}) => note({ type: 'checklist', tasks: items, ...o });
+  assert.ok(pass('due:today', list([{ title: 'a', due: '2026-03-10' }])));
+  assert.ok(!pass('due:today', list([{ title: 'a', due: '2026-03-10', done: true }])));
+  assert.ok(pass('due:overdue', list([{ title: 'a', due: '2026-03-01' }])));
+  assert.ok(pass('is:late', list([{ title: 'a', due: '2026-03-01' }])));
+  assert.ok(!pass('is:late', list([{ title: 'a', due: '2026-03-01', done: true }])));
+  assert.ok(!pass('due:none', list([{ title: 'a', due: '2026-03-20' }])));
+  assert.ok(pass('due:any', list([{ title: 'a', due: '2026-03-20' }])));
+  assert.ok(pass('due:2026-03-20', list([{ title: 'a', due: '2026-03-20' }])));
+});
+
+test('due: today and overdue agree about done notes, and <Nd covers exactly N days', () => {
+  assert.ok(!pass('due:today', note({ due: '2026-03-10', done: true })));
+  assert.ok(pass('due:<7d', note({ due: '2026-03-16' })));     // today + 6
+  assert.ok(!pass('due:<7d', note({ due: '2026-03-17' })));    // today + 7 is the 8th day
+  assert.ok(pass('due:<1d', note({ due: '2026-03-10' })));
+  assert.ok(!pass('due:>3d', note({ due: '2026-03-13' })));
+  assert.ok(pass('due:>3d', note({ due: '2026-03-14' })));
 });

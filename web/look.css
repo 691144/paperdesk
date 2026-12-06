@@ -5,12 +5,14 @@
 :is(#notes .note, .lk-prev)[data-ns="sticky"], :is(#notes .note, .lk-prev)[data-ns="paper"], :is(#notes .note, .lk-prev)[data-ns="kraft"] {
   --ink: #1C1B18; --ink-2: #4A463F; --ink-3: #6B665C; --line: rgba(0,0,0,.12); --line-2: rgba(0,0,0,.22);
   --surface: rgba(255,255,255,.55); --surface-2: rgba(255,255,255,.35); --paper: rgba(0,0,0,.05); color: #1C1B18;
+  /* a light note stays light in the dark theme, so its links, chips and badges use the light-theme colours */
+  --accent: #2D55D9; --on-accent: #FFF; --accent-soft: rgba(45,85,217,.14); --danger: #B42318;
+  --red: #B42318; --amber: #8F4A06; --blue: #2D55D9; --green: #0B7342; --violet: #6941C6; --teal: #0F6B63; --gray: #4A463F;
 }
 :is(#notes .note, .lk-prev)[data-ns="sticky"] { --ns-bg: #FFF1A8; }
 :is(#notes .note, .lk-prev)[data-ns="paper"] { --ns-bg: #FFFDF5; }
-:is(#notes .note, .lk-prev)[data-ns="kraft"] { --ns-bg: #D2B48C; }
+:is(#notes .note, .lk-prev)[data-ns="kraft"] { --ns-bg: #D2B48C; --ink-2: #3A362F; --ink-3: #4A453C; }   /* muted text about 4.8:1 on kraft */
 :is(#notes .note, .lk-prev)[data-nc] .card { background: var(--nc); }
-:is(#notes .note, .lk-prev)[data-nc="white"] .card { background: #FFFFFF; }
 
 /* ---- styles ---- */
 :is(#notes .note, .lk-prev)[data-ns="sticky"] .card {

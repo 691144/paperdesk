@@ -1,23 +1,25 @@
 /* PaperDesk image AI: SD-Turbo (one-step Stable Diffusion) with ONNX Runtime on
    WebGPU, in a background thread. Model files are downloaded once from Hugging
-   Face and kept in this browser's cache; prompts and pictures stay on the device. */
-import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort.webgpu.bundle.min.mjs';
-import { AutoTokenizer, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1/dist/transformers.min.js';
+   Face (at pinned revisions) into the private file store (ai-store.js); prompts
+   and pictures stay on the device. ONNX Runtime is a stable release, kept in vendor/. */
+import * as ort from './vendor/onnxruntime-web@1.31.1/ort.webgpu.bundle.min.mjs';
+import { AutoTokenizer, env } from './vendor/transformers@4.3.1/transformers.min.js';
 import * as store from './ai-store.js';
 
 env.allowLocalModels = false;
 env.useBrowserCache = false;
 env.useCustomCache = true;
 env.customCache = store.cache;
-ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/';
-const BASE = 'https://huggingface.co/schmuell/sd-turbo-ort-web/resolve/main/';
+ort.env.wasm.wasmPaths = new URL('./vendor/onnxruntime-web@1.31.1/', import.meta.url).href;
+const REPO = 'schmuell/sd-turbo-ort-web', TOKENIZER = 'Xenova/clip-vit-base-patch16';
+const urlOf = (name) => store.hf(REPO, `${name}/model.onnx`);
 const PARTS = {
   text_encoder: { size: 681393168, dims: { batch_size: 1 } },
   unet: { size: 1733430199, dims: { batch_size: 1, num_channels: 4, height: 64, width: 64, sequence_length: 77 } },
   vae_decoder: { size: 99094314, dims: { batch_size: 1, num_channels_latent: 4, height_latent: 64, width_latent: 64 } },
 };
 const SIGMA = 14.6146, VAE_SCALE = 0.18215;
-let sess = null, tok = null;
+let sess = null, tok = null, dl = null;
 const post = (m) => self.postMessage(m);
 
 self.onmessage = async ({ data }) => {
@@ -25,7 +27,8 @@ self.onmessage = async ({ data }) => {
   try {
     if (type === 'load') { await load(id); post({ id, type: 'done' }); }
     else if (type === 'generate') post({ id, type: 'done', result: await generate(data) });
-    else if (type === 'delete') { await unload(); for (const name of Object.keys(PARTS)) await store.remove(BASE + name + '/model.onnx'); post({ id, type: 'done' }); }
+    // Stops a model download; what has arrived stays on disk and the next load continues from there.
+    else if (type === 'cancel') { dl?.abort(); post({ id, type: 'done' }); }
     else if (type === 'unload') { await unload(); post({ id, type: 'done' }); }
   } catch (e) {
     post({ id, type: 'error', error: String(e?.message || e) });
@@ -34,13 +37,19 @@ self.onmessage = async ({ data }) => {
 
 async function unload() { if (sess) for (const s of Object.values(sess)) { try { await s.release(); } catch { /* gone */ } } sess = null; }
 
-/** Downloads a model file into the private file store (with progress), then returns its bytes. */
+/** Downloads a model file into the private file store (with progress), unless it is there already. */
 async function fetchModel(name, onBytes) {
-  const url = BASE + name + '/model.onnx';
-  if (await store.has(url)) onBytes(PARTS[name].size);
-  else await store.download(url, onBytes);
-  const f = await store.file(url);
+  const url = urlOf(name);
+  if (await store.has(url)) { onBytes(PARTS[name].size); return; }
+  dl = new AbortController();
+  try { await store.download(url, onBytes, dl.signal); } finally { dl = null; }
+}
+/** The bytes of a stored model file. */
+async function readModel(name) {
+  const f = await store.file(urlOf(name));
   if (!f) throw new Error(`The ${name.replace('_', ' ')} file could not be stored. Free some space and try again.`);
+  // ONNX Runtime needs the whole model in memory (the U-Net is 1.73 GB in one file); the session
+  // options below let it use these bytes directly instead of making a second copy.
   return new Uint8Array(await f.arrayBuffer());
 }
 
@@ -50,16 +59,17 @@ async function load(id) {
   const total = Object.values(PARTS).reduce((s, p) => s + p.size, 0);
   let loaded = 0;
   const onBytes = (n) => { loaded += n; post({ id, type: 'progress', loaded: Math.min(loaded, total), total, text: 'Downloading the picture model' }); };
-  tok = tok || await AutoTokenizer.from_pretrained('Xenova/clip-vit-base-patch16');
+  tok = tok || await AutoTokenizer.from_pretrained(TOKENIZER, { revision: store.REV[TOKENIZER] || 'main' });
   const opts = (dims) => ({
     executionProviders: ['webgpu'], enableMemPattern: false, enableCpuMemArena: false, freeDimensionOverrides: dims,
     extra: { session: { disable_prepacking: '1', use_device_allocator_for_initializers: '1', use_ort_model_bytes_directly: '1', use_ort_model_bytes_for_initializers: '1' } },
   });
   const s = {};
+  // Download everything first, then load the parts one at a time (one model file in memory at once).
+  for (const name of Object.keys(PARTS)) await fetchModel(name, onBytes);
   for (const name of Object.keys(PARTS)) {
-    const bytes = await fetchModel(name, onBytes);
     post({ id, type: 'progress', loaded, total, text: `Preparing ${name.replace('_', ' ')}` });
-    s[name] = await ort.InferenceSession.create(bytes, opts(PARTS[name].dims));
+    s[name] = await ort.InferenceSession.create(await readModel(name), opts(PARTS[name].dims));
   }
   sess = s;
 }

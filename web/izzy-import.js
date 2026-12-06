@@ -27,19 +27,22 @@
     return d;
   }
 
-  const day = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : undefined);
+  const day = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) && !Number.isNaN(Date.parse(v.slice(0, 10))) && new Date(v.slice(0, 10)).toISOString().slice(0, 10) === v.slice(0, 10) ? v.slice(0, 10) : undefined);
   const time = (v) => (typeof v === 'string' && /^\d{1,2}:\d{2}/.test(v) ? v.slice(0, 5).padStart(5, '0') : undefined);
   const tagList = (t) => (Array.isArray(t) ? [...new Set(t.map((x) => String(x).trim().replace(/^#/, '')).filter(Boolean))] : []);
   const lines = (s) => (s || '').split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 36)), 0);
+  // A hand-edited or damaged file may hold anything where a list or a number is expected.
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const num = (v) => (Number.isFinite(v) ? v : 0);
   function opt(o) { for (const k of Object.keys(o)) if (o[k] === undefined || (Array.isArray(o[k]) && !o[k].length)) delete o[k]; return o; }
 
   function baseNote(o) {
-    return Object.assign({ id: uid('n'), type: 'text', title: '', body: '', url: '', badges: [], tasks: [], meta: {}, scribbles: [], x: 0, y: 0, w: 260, h: 150, rev: 1, createdAt: Date.now(), refreshedAt: Date.now(), progress: 0 }, o);
+    return A.newNote({ x: 0, y: 0, ...o });
   }
   /** One IzzyTasks task → a PaperDesk card. */
   function taskNote(t) {
     const subs = Array.isArray(t.subtasks) ? t.subtasks : [];
-    const common = opt({ title: t.title || 'Untitled', body: t.description || '', done: t.isCompleted ? true : undefined, due: day(t.dueDate), dueTime: day(t.dueDate) ? time(t.dueTime) : undefined, tags: tagList(t.tags), color: NOTE_COLOR[t.color] });
+    const common = opt({ title: t.title || 'Untitled', body: t.description || '', done: t.isCompleted ? true : undefined, due: day(t.dueDate), dueTime: day(t.dueDate) ? time(t.dueTime) : undefined, tags: tagList(t.tags), color: (Object.hasOwn(NOTE_COLOR, t.color) ? NOTE_COLOR[t.color] : undefined) });
     if (!subs.length) return baseNote({ ...common, h: Math.max(130, Math.min(360, 96 + lines(common.body) * 18)) });
     const tasks = subs.map((s) => opt({
       title: s.title || 'Untitled', done: !!s.isCompleted, due: day(s.dueDate), dueTime: day(s.dueDate) ? time(s.dueTime) : undefined, tags: tagList(s.tags),
@@ -54,12 +57,12 @@
   /** Attachments → picture / file cards. */
   function attachmentNotes(t) {
     const out = [];
-    for (const [i, uri] of (t.imageAttachments || []).entries()) {
+    for (const [i, uri] of arr(t.imageAttachments).entries()) {
       if (typeof uri !== 'string' || !uri.startsWith('data:')) continue;
       out.push(baseNote({ type: 'screenClip', title: `${t.title} — picture ${i + 1}`, body: '', w: 280, h: 228, meta: { docKind: 'image', mimeType: (uri.match(/^data:([^;,]+)/) || [])[1] || 'image', dataUrl: uri } }));
     }
-    for (const doc of t.documentAttachments || []) {
-      if (!doc || typeof doc.dataUri !== 'string') continue;
+    for (const doc of arr(t.documentAttachments)) {
+      if (!doc || typeof doc.dataUri !== 'string' || !doc.dataUri.startsWith('data:')) continue;   // a javascript: address here would run when the file is opened
       const pdf = /pdf/i.test(doc.type || '') || /\.pdf$/i.test(doc.name || '');
       const size = Math.round((doc.dataUri.length * 3) / 4 / 1024);
       out.push(baseNote({ type: pdf ? 'pdf' : 'fileAttachment', title: doc.name || 'Attachment', body: `${pdf ? 'PDF' : 'File'} · ${size} KB`, url: doc.name || '', w: 280, h: 228, meta: { docKind: pdf ? 'pdf' : 'file', fileName: doc.name, mimeType: doc.type, size: `${size} KB`, fileSize: `${size} KB`, dataUrl: doc.dataUri } }));
@@ -70,21 +73,34 @@
   /** Builds a new desk from one export. Returns { board, cards }. */
   function build(data) {
     const board = { id: uid('board'), title: data.board.name || 'IzzyTasks board', viewMode: 'freeform', zoom: 1, panX: 0, panY: 0, strokes: [], notes: [], links: [], columns: {} };
-    const cols = [...data.columns].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const cols = [...data.columns].sort((a, b) => num(a.order) - num(b.order));
     const colOf = new Map();
-    for (const c of cols) colOf.set(c.originalId, K.addColumn(board, c.title, COL_COLOR[c.color] || null, null));
+    for (const c of cols) colOf.set(c.originalId, K.addColumn(board, c.title, (Object.hasOwn(COL_COLOR, c.color) ? COL_COLOR[c.color] : null), null));
     const groups = new Map([[null, []], ...[...colOf.values()].map((id) => [id, []])]);
     // Order inside a column: the column's taskOrder, then each task's own order.
-    const pos = new Map(); for (const c of cols) (c.taskOrder || []).forEach((id, i) => pos.set(id, i));
-    const tasks = [...data.tasks].sort((a, b) => (pos.get(a.originalId) ?? 1e6 + (a.order ?? 0)) - (pos.get(b.originalId) ?? 1e6 + (b.order ?? 0)));
+    const pos = new Map(); for (const c of cols) arr(c.taskOrder).forEach((id, i) => pos.set(id, i));
+    const tasks = [...data.tasks].sort((a, b) => (pos.get(a.originalId) ?? 1e6 + num(a.order)) - (pos.get(b.originalId) ?? 1e6 + num(b.order)));
     let cards = 0;
     for (const t of tasks) {
       const colId = colOf.get(t.originalColumnId) ?? null;
       const n = taskNote(t);
-      board.notes.push(n); K.placeCard(board, n, colId, null); groups.get(colId).push(n); cards++;
+      board.notes.push(n); groups.get(colId).push(n); cards++;
       for (const a of attachmentNotes(t)) {
-        board.notes.push(a); K.placeCard(board, a, colId, null); groups.get(colId).push(a);
+        board.notes.push(a); groups.get(colId).push(a);
         board.links.push({ id: uid('l'), src: n.id, dst: a.id, group: n.title.slice(0, 40), label: 'attachment' });
+      }
+    }
+    // Ranks for a whole column at once, in task order (one pass, not one search of the desk per card).
+    // Whether a column is the desk's Done column is Kanban's rule: setColumn on the first card tells, and the rest follow.
+    for (const [colId, list] of groups) {
+      const r = K.spreadRanks(list.length);
+      list.forEach((x, i) => { if (colId) x.col = colId; else delete x.col; x.rank = r[i]; });
+      const first = list[0];
+      if (colId && first && window.PaperDeskColumns?.setColumn) {
+        const wasDone = !!first.done, rank = first.rank;
+        window.PaperDeskColumns.setColumn(first, colId, list[1]?.id || null, { board, quiet: true });
+        first.rank = rank;
+        if (first.done && !wasDone) for (const x of list) x.done = true;
       }
     }
     // Lay the canvas out as a mosaic of frames (one per column); cards without a column go underneath.

@@ -157,3 +157,96 @@ test('mailto stays under the limit and says when it cut the text', () => {
   assert.ok(long.truncated && long.url.length <= 1900);
   assert.deepEqual(F.splitText('aaa bbb ccc', 5), ['aaa', 'bbb', 'ccc']);
 });
+
+test('items carry the due date, priority, tags and done state of the note', () => {
+  const it = F.buildItem({ id: 'a', type: 'text', title: 'Pay rent', due: '2026-12-31', dueTime: '9:30', priority: 'high', tags: ['home'], done: true, badges: ['star'], tasks: [{ title: 'x', done: false, due: '2026-12-30' }] }, { badges: { star: { label: 'Star' } } });
+  assert.equal(it.due, '2026-12-31T09:30');
+  assert.equal(it.priority, 'high');
+  assert.deepEqual(it.tags, ['home', 'Star']);
+  assert.equal(it.done, true);
+  assert.equal(it.tasks[0].due, '2026-12-30');
+});
+
+test('CSV cells that start like a formula are quoted with a leading apostrophe', () => {
+  const csv = F.toCSV([F.buildItem({ id: "a", type: "text", title: "=HYPERLINK(\"http://x\")", body: "+1" })]);
+  assert.ok(csv.includes("'=HYPERLINK"), csv);
+  assert.ok(csv.includes("'+1"), csv);
+});
+
+test('attachments with the same name get different names in a bundle', () => {
+  const png = 'data:image/png;base64,' + 'A'.repeat(100);
+  const items = [1, 2].map((i) => F.buildItem({ id: 'n' + i, type: 'screenClip', title: 'Image', meta: { dataUrl: png } }));
+  const files = F.markdownBundle(items, { desk: 'D' }).map((f) => f.name);
+  const att = files.filter((n) => n.startsWith('attachments/'));
+  assert.equal(new Set(att).size, 2, att.join(', '));
+});
+
+test('calendar lines never cut an emoji in half, and unfold back to the original', () => {
+  const title = 'Party 🎉🎈 ' + '😀'.repeat(60);
+  const ics = F.toICS([F.buildItem({ id: 'e', type: 'calendar', title, meta: { date: '2026-12-24' } })]);
+  const lines = ics.split('\r\n');
+  assert.ok(lines.every((l) => Buffer.byteLength(l) <= 75));
+  assert.ok(lines.every((l) => !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(l)), 'no half emoji on any line');
+  assert.ok(ics.replace(/\r\n /g, '').includes('SUMMARY:' + title));
+});
+
+test('a reminder inside a calendar to-do counts from the due time', () => {
+  const ics = F.toICS([byId.d]);
+  assert.ok(ics.includes('TRIGGER;RELATED=END:PT0S'));
+  assert.ok(!/\r\nTRIGGER:PT0S/.test(ics));
+});
+
+test('Evernote export drops control characters that break XML', () => {
+  const it = F.buildItem({ id: 'x', type: 'text', title: 'Bad\u0001title', body: 'a\u0002b\u000Bc\uFFFE', tags: ['t\u0007ag'] }, ctx);
+  const x = F.toENEX([it]);
+  assert.ok(!/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(x), 'no control characters left');
+  assert.ok(x.includes('<title>Badtitle</title>') && x.includes('abc'));
+});
+
+test('html only embeds picture data and escapes attachment fields', () => {
+  const it = F.buildItem({ id: 'i', type: 'text', title: 'T' }, ctx);
+  it.attachments = [{ name: 'a.png', mime: 'image/png', dataUrl: 'javascript:alert(1)' }, { name: 'b.png', mime: 'image/png', dataUrl: PNG, part: 'p1"><x', hash: '"/><y' }];
+  const html = F.itemHtml(it);
+  assert.ok(!html.includes('javascript:'), 'a non-data image source is never used');
+  assert.ok(html.includes(`src="${PNG}"`));
+  assert.ok(!F.itemHtml(it, { flavor: 'onenote', images: 'parts' }).includes('"><x'));
+  assert.ok(!F.itemHtml(it, { flavor: 'enml' }).includes('"/><y'));
+});
+
+test('built-in CSV presets cannot be changed by editing columns', () => {
+  assert.ok(Object.isFrozen(F.CSV_PRESETS.generic.cols) && Object.isFrozen(F.CSV_PRESETS.generic.cols[0]));
+  assert.throws(() => { 'use strict'; F.CSV_PRESETS.generic.cols[0][1] = 'Changed'; });
+  assert.equal(F.CSV_PRESETS.generic.cols[0][1], 'Title');
+});
+
+test('a Markdown bundle leaves the notes it was given unchanged', () => {
+  const png = 'data:image/png;base64,' + 'A'.repeat(40);
+  const its = [1, 2].map((i) => F.buildItem({ id: 'n' + i, type: 'screenClip', title: 'Image', meta: { dataUrl: png } }));
+  const before = JSON.stringify(its);
+  F.markdownBundle(its);
+  assert.equal(JSON.stringify(its), before);
+});
+
+test('names and split text never end in half an emoji', () => {
+  const name = F.safeName('x'.repeat(79) + '😀tail');
+  assert.equal(name, 'x'.repeat(79));
+  assert.equal(F.clip('ab😀', 3), 'ab');
+  assert.equal(F.clip('ab😀', 4), 'ab😀');
+  const parts = F.splitText('😀'.repeat(10), 5);
+  assert.equal(parts.join(''), '😀'.repeat(10));
+  assert.ok(parts.every((p) => !/[\uD800-\uDBFF]$/.test(p) && !/^[\uDC00-\uDFFF]/.test(p)));
+});
+
+test('mailto leaves out an empty body', () => {
+  assert.equal(F.mailtoUrl({ to: 'a@b.c', subject: 'Hi' }).url, 'mailto:a@b.c?subject=Hi');
+});
+
+test('whole-note shortcuts: desk Markdown and a one-event calendar file', () => {
+  const md = F.notesToMarkdown(notes, { heading: 'Main desk', ...ctx });
+  assert.match(md, /^# Main desk\n\n## Launch/);
+  const dated = F.noteToICS({ id: 'c1', type: 'calendar', title: 'Meet', meta: { date: '2026-12-10', time: '9:00', location: 'Room 1' } }, ctx);
+  assert.ok(dated.includes('BEGIN:VEVENT') && dated.includes('DTSTART:20261210T090000') && dated.includes('LOCATION:Room 1'));
+  const undated = F.noteToICS({ id: 'c2', type: 'calendar', title: 'Later' }, { ...ctx, date: '2027-01-02', time: '10:00' });
+  assert.ok(undated.includes('DTSTART:20270102T100000'));
+  assert.ok(F.noteToICS({ id: 'c3', type: 'calendar', title: 'Today' }, ctx).includes('BEGIN:VEVENT'), 'no date: today');
+});

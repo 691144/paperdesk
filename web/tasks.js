@@ -10,30 +10,26 @@
  * "Make it a card" is also in each item's menu (it works in every view).
  */
 (function () {
-  const A = window.PaperDeskApp, F = window.PaperDeskFeatures, K = window.PDColumns;
-  if (!A || !F || !K) return;
-  const { $, esc, icon, pushUndo, findNote, ownerBoard, homeBoard, renderAll, toast, showMenu, promptText, save, toWorld, ext } = A;
-  const KB = () => window.PaperDeskColumns;
+  const A = window.PaperDeskApp, F = window.PaperDeskFeatures, K = window.PDColumns, P = window.PDPlanCore;
+  if (!A || !F || !K || !P) return;
+  const { $, esc, icon, pushUndo, findNote, ownerBoard, homeBoard, renderAll, toast, showMenu, save, toWorld, ext } = A;
+  const KB = () => window.PaperDeskColumns;   // kanban.js loads after this file: look it up when needed
 
-  /* ------------------------------------------------------------ helpers */
-  const pad2 = (v) => String(v).padStart(2, '0');
-  const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+  /* ------------------------------------------------------------ helpers (dates come from PDPlanCore) */
   function dueLabel(t) {
     if (!t.due) return '';
-    const d = new Date(t.due + 'T12:00:00');
-    return (t.due === todayIso() ? 'Today' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) + (t.dueTime ? ' ' + t.dueTime : '');
+    return (t.due === P.todayIso() ? 'Today' : P.parseIso(t.due).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) + (t.dueTime ? ' ' + t.dueTime : '');
   }
-  const overdue = (t) => !t.done && t.due && t.due < todayIso();
   const subs = (t) => (Array.isArray(t.sub) ? t.sub : []);
   const parse = (s) => { const [i, j] = String(s).split('.').map(Number); return { i, j }; };
-  const deskOf = (n) => ownerBoard(n.id) || homeBoard();
+  const deskOf = (n) => (KB() ? KB().deskOf(n) : ownerBoard(n.id) || homeBoard());
   /** A note's tags plus the tags on its checklist items (used by the tag views and search). */
   const itemTags = (n) => (n.type === 'checklist' ? n.tasks.flatMap((t) => K.tagsOf(t)) : []);
 
   function metaHtml(t, cls) {
     const s = subs(t);
     const bits = [
-      t.due ? `<span class="${cls}-due ${window.PaperDeskPlanning ? window.PaperDeskPlanning.urgencyOf(t) : (overdue(t) ? 'late' : '')}">${icon('clock', 's12')}${esc(dueLabel(t))}</span>` : '', window.PaperDeskPlanning?.priorityChip(t) || '',
+      t.due ? `<span class="${cls}-due ${P.urgency(t.due, t.done)}">${icon('clock', 's12')}${esc(dueLabel(t))}</span>` : '', window.PaperDeskPlanning?.priorityChip(t) || '',
       ...K.tagsOf(t).map((g) => `<span class="${cls}-tag">#${esc(g)}</span>`),
       s.length ? `<span class="${cls}-subn">${s.filter((x) => x.done).length}/${s.length}</span>` : '',
     ].filter(Boolean);
@@ -130,38 +126,23 @@
     n.tasks.splice(to > from ? to - 1 : to, 0, t);
     renderAll();
   }
-  function dueDialog(t) {
-    const d = A.openDialog(`<h2>Due date</h2><p class="muted" style="margin:-4px 0 10px">${esc(t.title || 'Checklist item')}</p>
-      <div class="kb-dlg-row"><label>Date<input class="field" type="date" name="d" value="${esc(t.due || '')}" autofocus/></label><label>Time<input class="field" type="time" name="t" value="${esc(t.dueTime || '')}"/></label></div>
-      <div class="actions"><button class="btn" value="clear">Clear</button><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="ok">Save</button></div>`);
-    d.addEventListener('close', () => {
-      if (d.returnValue === 'cancel' || !d.returnValue) return;
-      pushUndo();
-      if (d.returnValue === 'clear') { delete t.due; delete t.dueTime; }
-      else { const v = d.querySelector('[name=d]').value, tm = d.querySelector('[name=t]').value; if (v) t.due = v; else delete t.due; if (v && tm) t.dueTime = tm; else delete t.dueTime; }
-      renderAll();
-    }, { once: true });
-  }
-  async function tagsDialog(t) {
-    const v = await promptText('Item tags', 'Tags, separated by commas', K.tagsOf(t).join(', '), 'Save', 'e.g. home, errands');
-    if (v == null) return;
-    pushUndo();
-    const g = [...new Set(v.split(/[,\n]/).map((x) => x.trim().replace(/^#/, '')).filter(Boolean))];
-    if (g.length) t.tags = g; else delete t.tags;
-    renderAll();
-  }
+  // The due date and tags dialogs are Kanban's (one copy for notes and items); preview: Quick Look redraws too.
+  const dueDialog = (t) => KB().dueDialog(t, { subtitle: t.title || 'Checklist item', preview: true });
+  const tagsDialog = (t) => KB().tagsDialog(t, { title: 'Item tags', preview: true });
 
+  // Planning fields an item shares with a note (planning.js): they go with it when it becomes a card.
+  const CARRY = ['due', 'dueTime', 'priority', 'repeat', 'anchorDay'];
   /** Turns item i of checklist n into a note of its own. `at` is a desk point (from a drop), or null. */
-  function makeCard(n, i, at = null) {
+  /** A checklist item becomes a card of its own. opts.undo = false when the caller already took the undo step. */
+  function makeCard(n, i, at = null, { undo = true } = {}) {
     const t = n.tasks[i]; if (!t) return null;
     const board = deskOf(n);
-    pushUndo();
+    if (undo) pushUndo();
     const s = subs(t);
     const o = { title: t.title || 'Untitled task' };
     if (t.done) o.done = true;
-    if (t.due) o.due = t.due;
-    if (t.dueTime) o.dueTime = t.dueTime;
-    if (K.tagsOf(t).length) o.tags = [...t.tags];
+    for (const k of CARRY) if (t[k] != null && t[k] !== '') o[k] = t[k];
+    const tg = K.parseTags(K.tagsOf(t)); if (tg.length) o.tags = tg;
     if (s.length) Object.assign(o, { type: 'checklist', tasks: s.map((x) => ({ title: x.title, done: !!x.done })), h: Math.min(380, 110 + s.length * 26) });
     o.x = Math.round(at ? at.x - 130 : n.x + n.w + 24);
     o.y = Math.round(at ? at.y - 24 : n.y);
@@ -171,7 +152,7 @@
     n.tasks.splice(i, 1);
     let card;
     if (KB()) card = KB().createCard(board, colId, o);
-    else { card = Object.assign({ id: A.uid('n'), type: 'text', body: '', url: '', badges: [], tasks: [], meta: {}, scribbles: [], w: 260, h: 150, createdAt: Date.now() }, o); board.notes.push(card); }
+    else { card = A.newNote(o); board.notes.push(card); }
     // Without a drop point, the card goes right after its checklist in the column.
     if (!at && colId != null && K.colOf(board, card) === colId) {
       const list = K.cardsIn(board, colId); const k = list.findIndex((x) => x.id === n.id);
@@ -187,7 +168,7 @@
     showMenu(btn, [
       { lbl: t.title || 'Checklist item' },
       { label: t.due ? `Due ${dueLabel(t)}…` : 'Due date…', icon: 'clock', action: () => dueDialog(t) },
-      { label: K.tagsOf(t).length ? `Tags: ${t.tags.map((g) => '#' + g).join(' ')}…` : 'Tags…', icon: 'tag', action: () => tagsDialog(t) }, ...(window.PaperDeskPlanning ? window.PaperDeskPlanning.menuItems(t) : []),
+      { label: K.tagsOf(t).length ? `Tags: ${K.tagsOf(t).map((g) => '#' + g).join(' ')}…` : 'Tags…', icon: 'tag', action: () => tagsDialog(t) }, ...(window.PaperDeskPlanning ? window.PaperDeskPlanning.menuItems(t) : []),
       { label: 'Add subtask', icon: 'plus', action: () => addSub(n, i) },
       { label: 'Make it a card', icon: 'kanban', action: () => makeCard(n, i) },
       ...(window.PaperDeskAITasks ? window.PaperDeskAITasks.itemMenuItems(n, i) : []),

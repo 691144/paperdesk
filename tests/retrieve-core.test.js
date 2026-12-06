@@ -37,3 +37,14 @@ test('nothing relevant gives an empty list, and k limits the result', () => {
   assert.deepEqual(R.rank('', docs), []);
   assert.equal(R.rank('the plan rent hotel', docs, 2).length, 2);
 });
+
+test('Greek stop words are dropped whatever their accents or final sigma', () => {
+  assert.deepEqual(R.tokens('Ποιος είναι ο Γιώργος;'), ['γιωργο']);
+  assert.deepEqual(R.tokens('ποιός ΠΟΙΟΣ πού είναι'), []);
+});
+
+test('fold lower-cases, drops accents and turns final sigma into sigma', () => {
+  assert.equal(R.fold('Ταξίδι ΚΑΦΈΣ Café'), 'ταξιδι καφεσ cafe');
+  assert.equal(R.fold('ς'), 'σ');
+  assert.deepEqual(R.words('Hello, κόσμε!'), ['hello', 'κοσμε']);
+});

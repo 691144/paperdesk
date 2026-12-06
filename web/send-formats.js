@@ -12,7 +12,16 @@
   const FORMAT = 'paperdesk-send', VERSION = 1;
   const pad = (n) => String(n).padStart(2, '0');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const xmlEsc = (s) => esc(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  // XML files break on control characters, U+FFFE/U+FFFF and half emoji (lone surrogates), so those are dropped.
+  const xmlClean = (s) => String(s ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+  const xmlEsc = (s) => xmlClean(esc(s));
+  /** The first `n` UTF-16 units of `s`, never cutting an emoji in half. */
+  function clip(s, n) {
+    const str = String(s ?? '');
+    if (str.length <= n) return str;
+    const cut = str.slice(0, n);
+    return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+  }
 
   /* ------------------------------------------------------------------ items */
   const PRIORITY = { urgent: 'high', deadline: 'medium', raise: 'medium' };
@@ -20,6 +29,7 @@
 
   function dueOf(n) {
     const m = n.meta || {};
+    if (DATE_RE.test(n.due || '')) return { date: n.due, time: TIME_RE.test(n.dueTime || '') ? n.dueTime.padStart(5, '0') : '' };
     if (n.type === 'calendar' || n.type === 'invitation') {
       if (DATE_RE.test(m.date || '')) return { date: m.date, time: TIME_RE.test(m.time || '') ? m.time.padStart(5, '0') : '' };
     }
@@ -38,7 +48,7 @@
   }
   const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/wav': 'wav', 'video/mp4': 'mp4', 'video/webm': 'webm', 'application/pdf': 'pdf', 'text/plain': 'txt' };
   function safeName(s, fallback = 'note') {
-    const out = String(s || '').replace(/[\\/:*?"<>|#^[\]\u0000-\u001F]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const out = clip(String(s || '').replace(/[\\/:*?"<>|#^[\]\u0000-\u001F]+/g, ' ').replace(/\s+/g, ' ').trim(), 80).trim();
     return out || fallback;
   }
 
@@ -75,14 +85,14 @@
       title,
       text,
       url: n.url && !n.url.startsWith('data:') ? n.url : '',
-      tasks: (n.tasks || []).map((t) => ({ title: String(t.title || ''), done: !!t.done })).filter((t) => t.title),
+      tasks: (n.tasks || []).map((t) => ({ title: String(t.title || ''), done: !!t.done, ...(DATE_RE.test(t.due || '') ? { due: t.due } : {}) })).filter((t) => t.title),
       due: due ? (due.time ? `${due.date}T${due.time}` : due.date) : '',
       dueDate: due?.date || '',
       dueTime: due?.time || '',
       location: n.meta?.location || '',
-      tags: badges.map((b) => ctx.badges?.[b]?.label || b),
-      priority: badges.map((b) => PRIORITY[b]).find(Boolean) || '',
-      done: !!(n.tasks?.length && n.tasks.every((t) => t.done)) || badges.includes('verified'),
+      tags: [...new Set([...(Array.isArray(n.tags) ? n.tags : []), ...badges.map((b) => ctx.badges?.[b]?.label || b)])],
+      priority: ['high', 'medium', 'low'].includes(n.priority) ? n.priority : (badges.map((b) => PRIORITY[b]).find(Boolean) || ''),
+      done: !!n.done || !!(n.tasks?.length && n.tasks.every((t) => t.done)) || badges.includes('verified'),
       desk: ctx.desk || '',
       created: n.createdAt ? new Date(n.createdAt).toISOString() : '',
       attachments,
@@ -160,16 +170,18 @@
     }
     if (it.url) out.push(`<p><a href="${esc(it.url)}">${esc(it.url)}</a></p>`);
     it.attachments.forEach((a, i) => {
-      const isImg = a.mime.startsWith('image/');
-      if (flavor === 'enml') { if (a.hash) out.push(`<div><en-media type="${esc(a.mime)}" hash="${a.hash}"/></div>`); return; }
-      if (flavor === 'onenote' && images === 'parts') { out.push(isImg ? `<img src="name:${a.part || 'p' + i}" alt="${esc(a.name)}"/>` : `<object data-attachment="${esc(a.name)}" data="name:${a.part || 'p' + i}" type="${esc(a.mime)}"/>`); return; }
-      if (isImg && images === 'inline') out.push(`<p><img src="${a.dataUrl}" alt="${esc(a.name)}" style="max-width:100%"/></p>`);
+      const isImg = String(a.mime || '').startsWith('image/');
+      if (flavor === 'enml') { if (a.hash) out.push(`<div><en-media type="${esc(a.mime)}" hash="${esc(a.hash)}"/></div>`); return; }
+      const part = esc(a.part || 'p' + i);
+      if (flavor === 'onenote' && images === 'parts') { out.push(isImg ? `<img src="name:${part}" alt="${esc(a.name)}"/>` : `<object data-attachment="${esc(a.name)}" data="name:${part}" type="${esc(a.mime)}"/>`); return; }
+      // Only embedded picture data goes into src, never a link that could load or run something else.
+      if (isImg && images === 'inline' && /^data:image\/[a-z0-9.+-]+[;,]/i.test(a.dataUrl || '')) out.push(`<p><img src="${esc(a.dataUrl)}" alt="${esc(a.name)}" style="max-width:100%"/></p>`);
       else out.push(`<p><i>Attachment: ${esc(a.name)}</i></p>`);
     });
     return out.join('\n');
   }
   function toHtml(items, { title = '', flavor = 'generic', images = 'inline', standalone = false } = {}) {
-    const body = (title ? `<h1>${esc(title)}</h1>\n` : '') + items.map((it) => itemHtml(it, { flavor, images, level: title ? 2 : 2 })).join(flavor === 'generic' ? '\n<hr/>\n' : '\n<br/>\n');
+    const body = (title ? `<h1>${esc(title)}</h1>\n` : '') + items.map((it) => itemHtml(it, { flavor, images, level: 2 })).join(flavor === 'generic' ? '\n<hr/>\n' : '\n<br/>\n');
     if (!standalone) return body;
     return `<!doctype html>\n<html><head><meta charset="utf-8"/><title>${esc(title || 'PaperDesk notes')}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -178,7 +190,8 @@
   }
 
   /* ------------------------------------------------------------------- CSV */
-  const csvCell = (v, sep) => { const s = String(v ?? ''); return /["\n\r]/.test(s) || s.includes(sep) || /^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  // Spreadsheets run a cell that starts with = + - @ as a formula, so those get a leading quote.
+  const csvCell = (v, sep) => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /["\n\r]/.test(s) || s.includes(sep) || /^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const FIELDS = {
     title: { label: 'Title', get: (it) => it.title },
     text: { label: 'Description', get: (it) => it.text },
@@ -207,6 +220,9 @@
     notion: { label: 'Notion database', cols: [['title', 'Name'], ['details', 'Notes'], ['dueDate', 'Date'], ['tags', 'Tags'], ['status', 'Status'], ['url', 'URL']] },
     trello: { label: 'Trello (via a CSV import Power-Up)', cols: [['title', 'Card Name'], ['details', 'Card Description'], ['dueDate', 'Due Date'], ['tags', 'Labels']] },
   };
+  // Frozen, so editing your own columns can never change a built-in preset: copy the columns first.
+  for (const p of Object.values(CSV_PRESETS)) { p.cols.forEach(Object.freeze); Object.freeze(p.cols); Object.freeze(p); }
+  Object.freeze(CSV_PRESETS);
   /**
    * cols: [[fieldKey, header], ...]; opts.splitTasks puts each checklist item on its own row
    * (with a Parent column); opts.sep default ','; opts.bom adds a UTF-8 BOM (Excel).
@@ -280,8 +296,8 @@
     const notes = items.map((it) => {
       const res = it.attachments.map((a) => { const bytes = dataUrlBytes(a.dataUrl); return { a, bytes, hash: md5Hex(bytes) }; });
       const withHash = { ...it, attachments: res.map((r) => ({ ...r.a, hash: r.hash })) };
-      const content = `<?xml version="1.0" encoding="UTF-8" standalone="no"?><!DOCTYPE en-note SYSTEM "http://xml.evernote.com/pub/enml2.dtd"><en-note>${itemHtml(withHash, { flavor: 'enml', level: 0 })}</en-note>`;
-      return `<note><title>${xmlEsc(it.title.slice(0, 255))}</title><content><![CDATA[${content.replace(/]]>/g, ']]]]><![CDATA[>')}]]></content>`
+      const content = xmlClean(`<?xml version="1.0" encoding="UTF-8" standalone="no"?><!DOCTYPE en-note SYSTEM "http://xml.evernote.com/pub/enml2.dtd"><en-note>${itemHtml(withHash, { flavor: 'enml', level: 0 })}</en-note>`);
+      return `<note><title>${xmlEsc(clip(it.title, 255))}</title><content><![CDATA[${content.replace(/]]>/g, ']]]]><![CDATA[>')}]]></content>`
         + (it.created ? `<created>${enexDate(it.created)}</created>` : '')
         + it.tags.map((t) => `<tag>${xmlEsc(t)}</tag>`).join('')
         + (it.url ? `<note-attributes><source-url>${xmlEsc(it.url)}</source-url></note-attributes>` : '')
@@ -293,13 +309,24 @@
 
   /* ------------------------------------------------------------------- ICS */
   const icsText = (s) => String(s ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
-  function fold(line) { const out = []; let s = line; while (utf8(s).length > 74) { let cut = 74; while (utf8(s.slice(0, cut)).length > 74) cut--; out.push(s.slice(0, cut)); s = ' ' + s.slice(cut); } out.push(s); return out.join('\r\n'); }
+  // Calendar lines are folded at 74 bytes. This walks whole characters, so an emoji is never cut in half.
+  const utf8Len = (cp) => (cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4);
+  function fold(line) {
+    const out = []; let cur = '', bytes = 0;
+    for (const ch of line) {
+      const n = utf8Len(ch.codePointAt(0));
+      if (bytes + n > 74) { out.push(cur); cur = ' '; bytes = 1; }
+      cur += ch; bytes += n;
+    }
+    out.push(cur);
+    return out.join('\r\n');
+  }
   const icsStamp = (d = new Date()) => `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
-  /** Events for calendar notes, to-dos for everything else that has a date or a checklist. */
-  function toICS(items, { onlyDated = true, allEvents = false } = {}) {
+  /** Events for calendar notes, to-dos for everything else. Only notes with a date are included. */
+  function toICS(items, { allEvents = false } = {}) {
     const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//PaperDesk//Send//EN', 'CALSCALE:GREGORIAN'];
     for (const it of items) {
-      if (onlyDated && !it.dueDate) continue;
+      if (!it.dueDate) continue;
       // Google Calendar and most calendar apps import events only, so they can ask for everything as events.
       const isEvent = !!it.dueDate && (allEvents || it.type === 'calendar' || it.type === 'invitation');
       const desc = [it.text.trim(), ...it.tasks.map((t) => `${t.done ? '[x]' : '[ ]'} ${t.title}`), it.url].filter(Boolean).join('\n');
@@ -316,7 +343,8 @@
         if (d) L.push(t ? `DUE:${d}T${t}00` : `DUE;VALUE=DATE:${d}`);
         if (it.priority === 'high') L.push('PRIORITY:1'); else if (it.priority === 'medium') L.push('PRIORITY:5');
         L.push(`STATUS:${it.done ? 'COMPLETED' : 'NEEDS-ACTION'}`);
-        if (it.type === 'alarm' && t) L.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(it.title)}`, 'TRIGGER:PT0S', 'END:VALARM');
+        // A to-do has a DUE but no DTSTART, so the reminder must count from the end (the due time).
+        if (it.type === 'alarm' && t) L.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsText(it.title)}`, 'TRIGGER;RELATED=END:PT0S', 'END:VALARM');
         L.push('END:VTODO');
       }
     }
@@ -413,21 +441,34 @@
   }
   /** A folder of Markdown files with front matter, plus attachments/ — the format most notes apps import. */
   function markdownBundle(items, { desk = 'PaperDesk' } = {}) {
-    const used = new Set(), files = [];
+    const used = new Set(), files = [], usedAtt = new Set();
     const unique = (base, ext) => { let n = `${base}.${ext}`, i = 2; while (used.has(n.toLowerCase())) n = `${base} ${i++}.${ext}`; used.add(n.toLowerCase()); return n; };
+    const attName = (name) => { const dot = name.lastIndexOf('.'); const base = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : ''; let nm = name, i = 2; while (usedAtt.has(nm.toLowerCase())) nm = `${base} ${i++}${ext}`; usedAtt.add(nm.toLowerCase()); return nm; };
     for (const it of items) {
       const name = unique(safeName(it.title), 'md');
-      for (const a of it.attachments) { a.zipName = a.zipName || a.name; files.push({ name: `attachments/${a.zipName}`, data: dataUrlBytes(a.dataUrl) }); }
-      files.push({ name, data: itemMarkdown({ ...it, attachments: it.attachments.map((a) => ({ ...a, name: a.zipName })) }, { level: 1, attachDir: 'attachments', frontMatter: true }) });
+      const atts = it.attachments.map((a) => ({ ...a, name: attName(a.name) }));
+      for (const a of atts) files.push({ name: `attachments/${a.name}`, data: dataUrlBytes(a.dataUrl) });
+      files.push({ name, data: itemMarkdown({ ...it, attachments: atts }, { level: 1, attachDir: 'attachments', frontMatter: true }) });
     }
     files.push({ name: `${safeName(desk)} (index).md`, data: `# ${desk}\n\n` + items.map((it) => `- [[${safeName(it.title)}]]`).join('\n') + '\n' });
     return files;
   }
 
   /* ------------------------------------------------------------- utilities */
-  function splitText(s, max) { const out = []; let rest = String(s); while (rest.length > max) { let cut = rest.lastIndexOf('\n', max); if (cut < max * 0.5) cut = rest.lastIndexOf(' ', max); if (cut < max * 0.5) cut = max; out.push(rest.slice(0, cut)); rest = rest.slice(cut).replace(/^\s+/, ''); } if (rest) out.push(rest); return out; }
+  function splitText(s, max) {
+    const out = []; let rest = String(s);
+    while (rest.length > max) {
+      let cut = rest.lastIndexOf('\n', max);
+      if (cut < max * 0.5) cut = rest.lastIndexOf(' ', max);
+      if (cut < max * 0.5) cut = clip(rest, max).length; // a hard cut, but never inside an emoji
+      out.push(rest.slice(0, cut)); rest = rest.slice(cut).replace(/^\s+/, '');
+    }
+    if (rest) out.push(rest);
+    return out;
+  }
+  /** A mailto: link, shortened to `maxLen` characters if needed. An empty body is left out. */
   function mailtoUrl({ to = '', subject = '', body = '' }, maxLen = 1900) {
-    const build = (b) => `mailto:${encodeURIComponent(to).replace(/%40/g, '@').replace(/%2C/g, ',').replace(/%2B/g, '+')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(b)}`;
+    const build = (b) => `mailto:${encodeURIComponent(to).replace(/%40/g, '@').replace(/%2C/g, ',').replace(/%2B/g, '+')}?subject=${encodeURIComponent(subject)}${b ? `&body=${encodeURIComponent(b)}` : ''}`;
     let url = build(body), truncated = false;
     if (url.length > maxLen) {
       truncated = true; let lo = 0, hi = body.length;
@@ -437,10 +478,33 @@
     return { url, truncated };
   }
 
+  /* ------------------------------------------------- whole-note shortcuts */
+  /* For other parts of the app (the desk menus) that export notes directly.
+     ctx is the same as for buildItem: { desk, types, badges, inkSvg }. */
+
+  /** Notes as one Markdown document with an optional "# heading" (e.g. the desk title). */
+  function notesToMarkdown(notes, { heading = '', ...ctx } = {}) {
+    return toMarkdown(buildItems(notes, ctx), { heading });
+  }
+
+  /** One note as a calendar file with a single event. A note without its own
+      date uses `date` (YYYY-MM-DD, default today) and `time` (HH:MM, optional;
+      without a time the event lasts all day). */
+  function noteToICS(note, { date = '', time = '', ...ctx } = {}) {
+    const it = buildItem(note, ctx);
+    if (!it.dueDate) {
+      const d = new Date();
+      it.dueDate = DATE_RE.test(date) ? date : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      it.dueTime = TIME_RE.test(time) ? time.padStart(5, '0') : '';
+    }
+    return toICS([it], { allEvents: true });
+  }
+
   return {
-    FORMAT, VERSION, buildItem, buildItems, dueOf, safeName, dataUrlInfo, dataUrlBytes, bytesToB64, utf8,
+    FORMAT, VERSION, buildItem, buildItems, dueOf, safeName, clip, dataUrlInfo, dataUrlBytes, bytesToB64, utf8,
     itemMarkdown, toMarkdown, itemText, toText, itemHtml, toHtml,
     FIELDS, CSV_PRESETS, toCSV, toTodoistCSV, md5Hex, toENEX, toICS, toOPML, toJSON,
-    renderTemplate, templateValues, TEMPLATE_FIELDS, crc32, zip, markdownBundle, splitText, mailtoUrl, esc,
+    renderTemplate, templateValues, TEMPLATE_FIELDS, crc32, zip, markdownBundle, splitText, mailtoUrl, esc, xmlClean,
+    notesToMarkdown, noteToICS,
   };
 });

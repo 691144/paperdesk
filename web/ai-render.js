@@ -11,8 +11,40 @@
   const r1 = (v) => Math.round(v * 10) / 10;
 
   /* ------------------------------------------------------------ model output */
-  /** Removes reasoning blocks some models add before the answer. */
-  function stripThink(s) { return String(s ?? '').replace(/<think>[\s\S]*?(<\/think>|$)/gi, '').trim(); }
+  /**
+   * Removes reasoning blocks some models add before the answer. A block that is never
+   * closed is dropped only when there is an answer before it; otherwise the text after
+   * the tag is kept, so a model that forgets "</think>" does not lose its whole answer.
+   * A lone "</think>" (the opening tag came from the chat template) drops what is before it.
+   */
+  function stripThink(s) {
+    let t = String(s ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+    const close = t.search(/<\/think>/i);
+    if (close >= 0 && !/<think>/i.test(t.slice(0, close))) t = t.slice(close + 8);
+    const open = t.search(/<think>/i);
+    if (open >= 0) { const before = t.slice(0, open).trim(); t = before || t.slice(open + 7); }
+    return t.trim();
+  }
+
+  /**
+   * Small JSON repairs that never touch the inside of strings: drops trailing commas
+   * before } or ], and puts quotes around bare keys ({title: "x"}).
+   */
+  function repairJSON(t) {
+    let out = '', inStr = false, escp = false;
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (inStr) { out += c; if (escp) escp = false; else if (c === '\\') escp = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') { inStr = true; out += c; continue; }
+      if (c === ',') { const m = /^\s*[}\]]/.exec(t.slice(i + 1, i + 40)); if (m) continue; }
+      if (/[A-Za-z_]/.test(c) && /[{,]\s*$/.test(out)) {
+        const m = /^[A-Za-z_]\w*(?=\s*:)/.exec(t.slice(i));
+        if (m) { out += `"${m[0]}"`; i += m[0].length - 1; continue; }
+      }
+      out += c;
+    }
+    return out;
+  }
 
   /** Reads JSON from model output: tolerates code fences, text around it, trailing commas and a cut-off end. */
   function parseJSON(text) {
@@ -42,7 +74,7 @@
       }
     }
     for (const body of bodies) {
-      const tries = [body, body.replace(/,\s*([}\]])/g, '$1'), body.replace(/,\s*([}\]])/g, '$1').replace(/([{,]\s*)([A-Za-z_][\w]*)\s*:/g, '$1"$2":')];
+      const tries = [body, repairJSON(body)];
       for (const t of tries) { try { return JSON.parse(t); } catch { /* next */ } }
     }
     return null;
@@ -95,10 +127,17 @@
    */
   function splitText(text, max = 2200) {
     const units = [];
+    // Pieces no longer than max: sentence ends first, then spaces, then a hard cut.
+    const pieces = (line) => line.split(/(?<=[.!?;…。])\s+/).flatMap((s) => {
+      if (s.length <= max) return [s];
+      const words = [];
+      for (const w of s.split(/\s+/)) for (let i = 0; i < w.length; i += max) words.push(w.slice(i, i + max));
+      return words;
+    });
     for (const line of String(text ?? '').split('\n')) {
       if (line.length <= max) { units.push(line); continue; }
       let cur = '';
-      for (const s of line.split(/(?<=[.!?;…])\s+/)) { if (cur && (cur + ' ' + s).length > max) { units.push(cur); cur = s; } else cur = cur ? `${cur} ${s}` : s; }
+      for (const s of pieces(line)) { if (cur && (cur + ' ' + s).length > max) { units.push(cur); cur = s; } else cur = cur ? `${cur} ${s}` : s; }
       if (cur) units.push(cur);
     }
     const out = []; let buf = [], size = 0;
@@ -117,10 +156,31 @@
   /* ------------------------------------------------------------ charts */
   const CHART_TYPES = ['bar', 'hbar', 'line', 'area', 'pie', 'doughnut'];
   const PALETTE = ['#2D55D9', '#E0692B', '#0B8F5A', '#B42318', '#8A4FD6', '#C99A06', '#0E8FA8', '#6B665C'];
+  // Values are kept within ±1e15: bigger ones are almost certainly mistakes, and near
+  // Number.MAX_VALUE the axis arithmetic overflows to Infinity.
+  const NUM_MAX = 1e15;
+  // Saved charts keep up to this much data; only drawing is limited further (DRAW_*).
+  const MAX_ROWS = 1000, MAX_SERIES = 24, DRAW_ROWS = 60, DRAW_SERIES = 8;
+  /**
+   * A number from model output or a table cell: "1,200" and "1.234,56" (Greek and other
+   * European formats), "1 234", "€850", "12 %", "−3". With both separators the last one is
+   * the decimal point; a lone comma is a thousands separator only before groups of three
+   * digits ("1,200"), otherwise a decimal comma ("950,5"); several dot groups ("1.234.567")
+   * are thousands.
+   */
   function num(v) {
-    if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
-    const m = String(v ?? '').replace(/(\d)[,\s](?=\d{3}\b)/g, '$1').replace(',', '.').match(/-?\d+(\.\d+)?/);
-    return m ? parseFloat(m[0]) : 0;
+    if (typeof v === 'number') return Number.isFinite(v) ? clamp(v, -NUM_MAX, NUM_MAX) : 0;
+    const t = String(v ?? '').replace(/[−–]/g, '-').replace(/(\d)[\s'’  ](?=\d{3}(\D|$))/g, '$1');
+    const m = t.match(/-?\d[\d.,]*/);
+    if (!m) return 0;
+    let s = m[0].replace(/[.,]+$/, '');
+    const neg = s.startsWith('-'); if (neg) s = s.slice(1);
+    const dot = s.lastIndexOf('.'), com = s.lastIndexOf(',');
+    if (dot >= 0 && com >= 0) s = dot > com ? s.replace(/,/g, '') : s.replace(/\./g, '').replace(',', '.');
+    else if (com >= 0) s = /^\d{1,3}(,\d{3})+$/.test(s) ? s.replace(/,/g, '') : s.replace(/,/g, '.');
+    else if (/^\d{1,3}(\.\d{3}){2,}$/.test(s)) s = s.replace(/\./g, '');
+    const n = parseFloat(s);
+    return Number.isFinite(n) ? clamp(neg ? -n : n, -NUM_MAX, NUM_MAX) : 0;
   }
   function normalizeChart(c) {
     c = c && typeof c === 'object' ? c : {};
@@ -133,14 +193,14 @@
       } else series = [{ name: c.unit || 'Value', values: c.data }];
     }
     if (!series.length && Array.isArray(c.values)) series = [{ name: c.unit || 'Value', values: c.values }];
-    series = series.filter((s) => s && Array.isArray(s.values ?? s.data)).slice(0, 40).map((s, i) => ({ name: String(s.name ?? s.label ?? `Series ${i + 1}`), values: (s.values ?? s.data).map(num) }));
+    series = series.filter((s) => s && Array.isArray(s.values ?? s.data)).slice(0, MAX_ROWS).map((s, i) => ({ name: String(s.name ?? s.label ?? `Series ${i + 1}`), values: (s.values ?? s.data).slice(0, MAX_ROWS).map(num) }));
     // Small models often write one series per category, each with a single value: make that one series.
     if (series.length > 1 && series.every((s) => s.values.length <= 1)) {
       if (labels.length !== series.length) labels = series.map((s) => s.name);
       series = [{ name: String(c.unit || 'Value'), values: series.map((s) => s.values[0] ?? 0) }];
     }
-    series = series.slice(0, 6);
-    const n = Math.min(40, Math.max(labels.length, ...series.map((s) => s.values.length), 0));
+    series = series.slice(0, MAX_SERIES);
+    const n = Math.min(MAX_ROWS, Math.max(labels.length, ...series.map((s) => s.values.length), 0));
     labels = Array.from({ length: n }, (_, i) => labels[i] || `${i + 1}`);
     for (const s of series) s.values = Array.from({ length: n }, (_, i) => s.values[i] ?? 0);
     const alias = { column: 'bar', columns: 'bar', bars: 'bar', horizontal: 'hbar', donut: 'doughnut', ring: 'doughnut', lines: 'line', area: 'area' };
@@ -158,22 +218,31 @@
     if (a >= 1e9) return r1(v / 1e9) + 'B';
     if (a >= 1e6) return r1(v / 1e6) + 'M';
     if (a >= 1e4) return r1(v / 1e3) + 'k';
-    return String(Math.round(v * 100) / 100);
+    if (a >= 1 || a === 0) return String(Math.round(v * 100) / 100);
+    return String(Number(v.toPrecision(2)));   // small values: 0.05, 0.0012 (not "0")
   }
   const trunc = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
   /** An SVG chart. Text uses class "t" so the app can theme it; the colours inline keep exports readable. */
   function chartSvg(spec, { w = 320, h = 200 } = {}) {
-    const c = normalizeChart(spec);
+    // A missing or broken size (a note without a width) falls back instead of drawing NaN.
+    w = Number.isFinite(+w) && +w > 0 ? +w : 320; h = Number.isFinite(+h) && +h > 0 ? +h : 200;
+    const full = normalizeChart(spec);
     const head = `<svg class="ai-chart" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" font-family="Inter, system-ui, sans-serif" font-size="10">`;
-    if (!c.series.length || !c.labels.length) return `${head}<text class="t" x="${w / 2}" y="${h / 2}" text-anchor="middle" fill="#6B665C">No data yet</text></svg>`;
-    let out = '';
-    const legend = c.series.length > 1 && c.type !== 'pie' && c.type !== 'doughnut';
-    if (c.type === 'pie' || c.type === 'doughnut') {
-      const vals = c.series[0].values.map((v) => Math.max(0, v)), total = vals.reduce((a, b) => a + b, 0) || 1;
+    if (!full.series.length || !full.labels.length) return `${head}<text class="t" x="${w / 2}" y="${h / 2}" text-anchor="middle" fill="#6B665C">No data yet</text></svg>`;
+    // Big tables are kept whole in the note; only the first rows and series are drawn.
+    const c = { ...full, labels: full.labels.slice(0, DRAW_ROWS), series: full.series.slice(0, DRAW_SERIES).map((s) => ({ ...s, values: s.values.slice(0, DRAW_ROWS) })) };
+    const cut = full.labels.length > c.labels.length || full.series.length > c.series.length;
+    const pie = c.type === 'pie' || c.type === 'doughnut';
+    let out = cut ? `<text class="t" x="${w - 4}" y="${pie ? h - 3 : 10}" text-anchor="end" font-size="8.5" fill="#6B665C">Showing ${c.labels.length} of ${full.labels.length} rows${full.series.length > c.series.length ? `, ${c.series.length} of ${full.series.length} series` : ''}</text>` : '';
+    const legend = c.series.length > 1 && !pie;
+    if (pie) {
+      const vals = c.series[0].values.map((v) => Math.max(0, v)), sum = vals.reduce((a, b) => a + b, 0), total = sum || 1;
       const side = w > h * 1.25, R = Math.max(10, Math.min(side ? h / 2 - 8 : w / 2 - 8, side ? w * 0.28 : (h - 16 * Math.min(vals.length, 6)) / 2 - 6));
       const cx = side ? R + 8 : w / 2, cy = side ? h / 2 : R + 8;
       let a0 = -Math.PI / 2;
+      // Nothing above zero: an empty ring and the labels without percentages.
+      if (!sum) out += `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="#8888" stroke-width="1.5" stroke-dasharray="4 3"/>`;
       vals.forEach((v, i) => {
         const a1 = a0 + (v / total) * Math.PI * 2, col = PALETTE[i % PALETTE.length];
         if (v / total >= 0.9999) out += `<circle cx="${cx}" cy="${cy}" r="${R}" fill="${col}"/>`;
@@ -183,13 +252,13 @@
         }
         a0 = a1;
       });
-      if (c.type === 'doughnut') out += `<circle class="hole" cx="${cx}" cy="${cy}" r="${r1(R * 0.55)}" fill="#fff"/>`;
+      if (c.type === 'doughnut' && sum) out += `<circle class="hole" cx="${cx}" cy="${cy}" r="${r1(R * 0.55)}" fill="#fff"/>`;
       const maxRows = side ? Math.floor((h - 8) / 15) : Math.floor((h - (cy + R + 8)) / 15);
       const lx = side ? cx + R + 14 : 10, ly0 = side ? Math.max(10, cy - (Math.min(vals.length, maxRows) * 15) / 2 + 6) : cy + R + 16;
       const cols = side ? 1 : 2, colW = side ? w - lx - 4 : (w - 20) / 2;
       vals.slice(0, maxRows * cols).forEach((v, i) => {
         const x = lx + (i % cols) * colW, y = ly0 + Math.floor(i / cols) * 15;
-        out += `<rect x="${r1(x)}" y="${r1(y - 7)}" width="9" height="9" rx="2" fill="${PALETTE[i % PALETTE.length]}"/><text class="t" x="${r1(x + 13)}" y="${r1(y + 1)}" fill="#3A3833">${esc(trunc(c.labels[i], Math.max(6, Math.floor(colW / 6.2) - 6)))} ${Math.round((v / total) * 100)}%</text>`;
+        out += `<rect x="${r1(x)}" y="${r1(y - 7)}" width="9" height="9" rx="2" fill="${PALETTE[i % PALETTE.length]}"/><text class="t" x="${r1(x + 13)}" y="${r1(y + 1)}" fill="#3A3833">${esc(trunc(c.labels[i], Math.max(6, Math.floor(colW / 6.2) - 6)))}${sum ? ` ${Math.round((v / total) * 100)}%` : ''}</text>`;
       });
       return head + out + '</svg>';
     }
@@ -197,7 +266,7 @@
     let lo = Math.min(0, ...all), hi = Math.max(0, ...all);
     if (hi === lo) hi = lo + 1;
     const step = niceStep(hi - lo); lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
-    const top = legend ? 22 : 8, horiz = c.type === 'hbar';
+    const top = legend ? 22 : cut ? 18 : 8, horiz = c.type === 'hbar';
     const labW = horiz ? Math.min(w * 0.38, 8 + 6 * Math.max(...c.labels.map((l) => Math.min(l.length, 18)))) : 0;
     const yLabW = horiz ? 0 : 8 + 6 * Math.max(...[lo, hi, step].map((v) => fmtNum(v).length));
     const L = horiz ? labW : yLabW, R = w - 8, T = top, B = h - (horiz ? 16 : 20);
@@ -207,7 +276,9 @@
       c.series.forEach((s, i) => { const t = trunc(s.name, 16); out += `<rect x="${r1(x)}" y="5" width="9" height="9" rx="2" fill="${PALETTE[i % PALETTE.length]}"/><text class="t" x="${r1(x + 13)}" y="13" fill="#3A3833">${esc(t)}</text>`; x += 22 + t.length * 6; });
     }
     // Grid and value axis
-    for (let v = lo; v <= hi + step / 2; v += step) {
+    // Counted steps (not v += step) so rounding errors cannot leave a tick at 1e-17 instead of 0.
+    for (let k = 0, steps = Math.round((hi - lo) / step); k <= steps; k++) {
+      let v = lo + k * step; if (Math.abs(v) < step * 1e-9) v = 0;
       if (horiz) { const x = L + ((v - lo) / (hi - lo)) * (R - L); out += `<line x1="${r1(x)}" y1="${T}" x2="${r1(x)}" y2="${B}" stroke="#8884" stroke-width="${v === 0 ? 1 : 0.5}"/><text class="t" x="${r1(x)}" y="${B + 12}" text-anchor="middle" fill="#6B665C">${fmtNum(v)}</text>`; }
       else { const y = B - ((v - lo) / (hi - lo)) * (B - T); out += `<line x1="${L}" y1="${r1(y)}" x2="${R}" y2="${r1(y)}" stroke="#8884" stroke-width="${v === 0 ? 1 : 0.5}"/><text class="t" x="${L - 4}" y="${r1(y + 3)}" text-anchor="end" fill="#6B665C">${fmtNum(v)}</text>`; }
     }
@@ -245,9 +316,16 @@
     const cell = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
     return [['Label', ...c.series.map((s) => s.name)], ...c.labels.map((l, i) => [l, ...c.series.map((s) => s.values[i])])].map((r) => r.map(cell).join(', ')).join('\n');
   }
+  /** The column separator for a whole table: tabs (pasted from a spreadsheet), else semicolons
+      (European CSV, where the comma is the decimal point), else commas. Quoted text is ignored. */
+  function csvSeparator(lines) {
+    const count = { '\t': 0, ';': 0, ',': 0 };
+    for (const l of lines) { let q = false; for (const ch of l) { if (ch === '"') q = !q; else if (!q && ch in count) count[ch]++; } }
+    return count['\t'] ? '\t' : count[';'] ? ';' : ',';
+  }
   function chartFromCSV(text, base = {}) {
-    const rows = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
-      const sep = l.includes('\t') ? '\t' : l.includes(';') && !l.includes(',') ? ';' : ',';
+    const lines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean), sep = csvSeparator(lines);
+    const rows = lines.map((l) => {
       const out = []; let cur = '', q = false;
       for (let i = 0; i < l.length; i++) {
         const ch = l[i];
@@ -257,7 +335,8 @@
       out.push(cur.trim()); return out;
     });
     if (!rows.length) return normalizeChart({ ...base, labels: [], series: [] });
-    const isNum = (v) => /^-?[\d.,\s]+%?$/.test(v) && /\d/.test(v);
+    // A value cell: a number with an optional currency or percent sign ("€850", "850 EUR", "12%").
+    const isNum = (v) => /\d/.test(v) && /^[-−+]?[\d.,\s' ]+$/.test(String(v).replace(/[€$£¥₹%]|\b(EUR|USD|GBP|CHF)\b|ευρώ/gi, '').trim());
     // A first row is a header if it names its columns, or starts with a word like "Label" (series may be years).
     const headWord = /^(label|labels|category|categories|name|item|items|x|month|year|date|day|ετικέτα|κατηγορία|όνομα|μήνας|έτος)$/i;
     const header = rows.length > 1 && (headWord.test(rows[0][0]) || rows[0].slice(1).some((v) => v && !isNum(v))) ? rows.shift() : null;
@@ -286,8 +365,9 @@
   }
   const textW = (t, size) => Math.max(size, String(t).length * size * 0.56);
   function textStroke(text, x, y, size = 12, color = '#1C1B18', anchor = 'middle') {
+    text = String(text).slice(0, 80);   // the box fits the text that is shown
     const tw = textW(text, size), x0 = anchor === 'middle' ? x - tw / 2 : anchor === 'end' ? x - tw : x;
-    return { kind: 'text', text: String(text).slice(0, 80), x: r1(x), y: r1(y), size: r1(size), color, anchor, points: [[x0, y - size / 2], [x0 + tw, y - size / 2], [x0 + tw, y + size / 2], [x0, y + size / 2], [x0, y - size / 2]].map((p) => p.map(r1)) };
+    return { kind: 'text', text, x: r1(x), y: r1(y), size: r1(size), color, anchor, points: [[x0, y - size / 2], [x0 + tw, y - size / 2], [x0 + tw, y + size / 2], [x0, y + size / 2], [x0, y - size / 2]].map((p) => p.map(r1)) };
   }
   /** Splits a label into lines of about maxChars. */
   function wrap(label, maxChars) {
@@ -328,7 +408,8 @@
       boxes[root].x = -boxes[root].w / 2; boxes[root].y = -boxes[root].h / 2;
       const angle = new Map();
       first.forEach((i, k) => { const a = (k / first.length) * Math.PI * 2 - Math.PI / 2; angle.set(i, a); boxes[i].x = Math.cos(a) * R1 * 1.25 - boxes[i].w / 2; boxes[i].y = Math.sin(a) * R1 * 0.8 - boxes[i].h / 2; });
-      for (let L = 2; L < 6; L++) {
+      const deepest = Math.max(1, ...level.values());
+      for (let L = 2; L <= deepest; L++) {
         const at = boxes.map((_, i) => i).filter((i) => level.get(i) === L);
         const byParent = new Map(); for (const i of at) { const p = parent.get(i); byParent.set(p, [...(byParent.get(p) || []), i]); }
         for (const [p, kids] of byParent) {
@@ -477,7 +558,12 @@
 
   /* Ready-made concept models for common objects: instant, and better proportioned than a
      small language model's guess. Colours come from the words in the request (English or Greek). */
-  const COLOR_WORDS = [['red', '#C0392B'], ['κόκκιν', '#C0392B'], ['blue', '#2E6DB4'], ['μπλε', '#2E6DB4'], ['green', '#3E8E41'], ['πράσιν', '#3E8E41'], ['yellow', '#E5B92B'], ['κίτριν', '#E5B92B'], ['black', '#2A2A2A'], ['μαύρ', '#2A2A2A'], ['white', '#F2F2F2'], ['λευκ', '#F2F2F2'], ['άσπρ', '#F2F2F2'], ['grey', '#8A8A8A'], ['gray', '#8A8A8A'], ['γκρι', '#8A8A8A'], ['orange', '#E07B2E'], ['πορτοκαλ', '#E07B2E'], ['purple', '#7B4FA6'], ['μωβ', '#7B4FA6'], ['pink', '#E58FB0'], ['ροζ', '#E58FB0'], ['brown', '#8B5A2B'], ['καφέ', '#8B5A2B'], ['wood', '#A0703C'], ['ξύλ', '#A0703C'], ['silver', '#B8BCC2'], ['metal', '#B8BCC2'], ['μεταλλ', '#B8BCC2'], ['gold', '#C9A227'], ['χρυσ', '#C9A227']];
+  // English colour words match whole words (with a few endings), so "covered" is not red;
+  // Greek ones are word beginnings, so every ending matches (κόκκινο, κόκκινη...).
+  // Requests are compared without accents and in lower case, so Greek in capitals works too.
+  const COLOR_WORDS = [['red(dish)?', '#C0392B'], ['κοκκιν', '#C0392B', 1], ['blue', '#2E6DB4'], ['μπλε', '#2E6DB4', 1], ['green', '#3E8E41'], ['πρασιν', '#3E8E41', 1], ['yellow', '#E5B92B'], ['κιτριν', '#E5B92B', 1], ['black', '#2A2A2A'], ['μαυρ', '#2A2A2A', 1], ['white', '#F2F2F2'], ['λευκ', '#F2F2F2', 1], ['ασπρ', '#F2F2F2', 1], ['gr[ae]y', '#8A8A8A'], ['γκρι', '#8A8A8A', 1], ['orange', '#E07B2E'], ['πορτοκαλ', '#E07B2E', 1], ['purple', '#7B4FA6'], ['μωβ', '#7B4FA6', 1], ['pink', '#E58FB0'], ['ροζ', '#E58FB0', 1], ['brown', '#8B5A2B'], ['καφε', '#8B5A2B', 1], ['wood(en)?', '#A0703C'], ['ξυλ', '#A0703C', 1], ['silver', '#B8BCC2'], ['metal(lic)?', '#B8BCC2'], ['μεταλλ', '#B8BCC2', 1], ['gold(en)?', '#C9A227'], ['χρυσ', '#C9A227', 1]]
+    .map(([w, hex, stem]) => [new RegExp(`(?<!\\p{L})${w}${stem ? '' : '(?!\\p{L})'}`, 'u'), hex]);
+  const plain = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const shade = (hex, k) => '#' + [1, 3, 5].map((i) => Math.round(clamp(parseInt(hex.slice(i, i + 2), 16) * (1 + k), 0, 255)).toString(16).padStart(2, '0')).join('');
   const P3 = (name, shape, size, position, color, rotation = [0, 0, 0]) => ({ name, shape, size, position, rotation, color });
   const corners = (x, z) => [[-x, -z], [x, -z], [-x, z], [x, z]];
@@ -520,11 +606,11 @@
   ];
   /** A ready-made scene when the request is a short description of a common object, else null. */
   function sceneTemplate(q) {
-    const s = String(q || '').toLowerCase();
+    const s = plain(q);
     if (s.split(/\s+/).filter(Boolean).length > 12) return null;
-    const t = TEMPLATES.find((x) => x.re.test(s));
+    const t = TEMPLATES.find((x) => (x.plainRe ||= new RegExp(plain(x.re.source))).test(s));
     if (!t) return null;
-    const col = COLOR_WORDS.find(([w]) => s.includes(w))?.[1];
+    const col = COLOR_WORDS.find(([re]) => re.test(s))?.[1];
     return normalizeScene({ title: t.title, parts: col ? t.make(col) : t.make() }, { maxCopies: Infinity });
   }
 
@@ -573,5 +659,138 @@
   }
   const fmtTime = (sec) => { const s = Math.max(0, Math.floor(sec)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 
-  return { esc, stripThink, parseJSON, cleanText, schemaToGrammar, sceneTemplate, splitText, CHART_TYPES, PALETTE, num, normalizeChart, chartSvg, chartToCSV, chartFromCSV, colorOf, outline, arrowPoints, textStroke, layoutDiagram, sketchToStrokes, normalizeStrokes, fitStrokes, bbox, normalizeScene, PRIMS, frameLevels, splitAudio, isSilent, phraseCut, fmtTime };
+  /**
+   * A growing sample buffer for live audio. Adding a chunk copies only when the space runs
+   * out (the space doubles), instead of copying everything recorded so far on every chunk.
+   */
+  function sampleBuffer(initial = 1 << 16) {
+    let a = new Float32Array(initial), n = 0;
+    return {
+      get length() { return n; },
+      view() { return a.subarray(0, n); },
+      push(d) {
+        if (n + d.length > a.length) { const b = new Float32Array(Math.max(a.length * 2, n + d.length)); b.set(a.subarray(0, n)); a = b; }
+        a.set(d, n); n += d.length;
+      },
+      /** Removes and returns the first k samples. */
+      take(k) { k = Math.min(k, n); const out = a.slice(0, k); a.copyWithin(0, k, n); n -= k; return out; },
+    };
+  }
+
+  /**
+   * Live dictation writes into a note the user may be typing in. Instead of rebuilding the
+   * body as "text at the start + transcript" (which wiped anything typed meanwhile), the
+   * transcript written last time (prev) is found and replaced by the new one (next). If the
+   * user edited inside the transcript, their edits stay and only the new words (added) go
+   * at the end. `blank` tells whether the body is only a placeholder that can be replaced.
+   */
+  function mergeDictation(body, prev, next, added, blank = false) {
+    body = String(body ?? '');
+    if (!next) return body;
+    if (!prev) return blank || !body.trim() ? next : `${body.replace(/\s*$/, '')}\n${next}`;
+    const i = body.lastIndexOf(prev);
+    if (i >= 0) return body.slice(0, i) + next + body.slice(i + prev.length);
+    return added ? `${body.replace(/\s*$/, '')} ${added}` : body;
+  }
+
+  /** One checklist line from model output: no bullet, number or "[ ]" in front ("2 eggs" keeps its 2). */
+  const cleanTask = (t) => String(t ?? '').replace(/^\s*(?:[-*•–]|\d+[.)\]]|\[[ xX]?\])\s*(?:\[[ xX]?\]\s*)?/, '').trim();
+  /** Cleaned lines without empty ones and without repeats (ignoring case). */
+  function cleanTasks(list) {
+    const seen = new Set();
+    return (list || []).map(cleanTask).filter((t) => { const k = t.toLowerCase(); if (!t || seen.has(k)) return false; seen.add(k); return true; });
+  }
+
+  /**
+   * Packs note texts into one prompt of at most `budget` characters, the best ones first
+   * (higher score; ties keep the given order). items: [{ head, text, score }]; each note gets
+   * at most `perNote` characters. Returns { text, used, total }: how many notes went in, of
+   * how many that have text.
+   */
+  function packNotes(items, { budget = 4500, perNote = 1500 } = {}) {
+    const list = (items || []).filter((x) => x && x.text && String(x.text).trim()).map((x, i) => ({ ...x, i }))
+      .sort((a, b) => (b.score || 0) - (a.score || 0) || a.i - b.i);
+    let text = '', used = 0;
+    for (const x of list) {
+      const t = String(x.text), body = t.length > perNote ? `${t.slice(0, perNote - 1)}…` : t;
+      const add = `${x.head ? `${x.head}\n` : ''}${body}\n\n`;
+      if (text.length + add.length > budget) continue;   // a shorter note further down may still fit
+      text += add; used++;
+    }
+    return { text: text.trim(), used, total: list.length };
+  }
+
+  /* ------------------------------------------------------------ cloud models */
+  const LIMITS = ['minItems', 'maxItems', 'minLength', 'maxLength', 'minimum', 'maximum'];
+  /** Claude's structured outputs need additionalProperties: false on every object and no length limits. */
+  function strictSchema(s) {
+    if (Array.isArray(s)) return s.map(strictSchema);
+    if (!s || typeof s !== 'object') return s;
+    const o = {};
+    for (const [k, v] of Object.entries(s)) if (!LIMITS.includes(k)) o[k] = k === 'properties' ? Object.fromEntries(Object.entries(v).map(([pk, pv]) => [pk, strictSchema(pv)])) : strictSchema(v);
+    if (o.type === 'object') o.additionalProperties = false;
+    return o;
+  }
+  /** OpenAI's strict mode wants every property listed in `required`: optional ones become nullable instead.
+      (Claude's structured outputs allow optional properties, so strictSchema above leaves them alone.) */
+  function openaiStrict(s) {
+    if (Array.isArray(s)) return s.map(openaiStrict);
+    if (!s || typeof s !== 'object') return s;
+    const o = {};
+    for (const [k, v] of Object.entries(s)) {
+      if (LIMITS.includes(k)) continue;
+      if (k === 'properties') o[k] = Object.fromEntries(Object.entries(v).map(([pk, pv]) => [pk, openaiStrict(pv)]));
+      else o[k] = openaiStrict(v);
+    }
+    if (o.type === 'object' && o.properties) {
+      const req = new Set(s.required || []);
+      for (const pk of Object.keys(o.properties)) if (!req.has(pk)) o.properties[pk] = nullable(o.properties[pk]);
+      o.required = Object.keys(o.properties);
+      o.additionalProperties = false;
+    }
+    return o;
+  }
+  function nullable(p) {
+    const q = { ...p };
+    if (typeof q.type === 'string') q.type = [q.type, 'null'];
+    else if (Array.isArray(q.type)) { if (!q.type.includes('null')) q.type = [...q.type, 'null']; }
+    else return { anyOf: [p, { type: 'null' }] };
+    if (Array.isArray(q.enum) && !q.enum.includes(null)) q.enum = [...q.enum, null];
+    return q;
+  }
+  /** Removes the nulls openaiStrict made the model write for optional properties. */
+  const dropNulls = (v) => (Array.isArray(v) ? v.map(dropNulls) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null).map(([k, x]) => [k, dropNulls(x)])) : v);
+
+  /**
+   * Reads a server-sent events stream in pieces. push(text) returns the events completed so
+   * far; end() also returns a last event that has no blank line (or newline) after it.
+   * Each event is { event, data }, with several data lines joined by "\n".
+   */
+  function sseParser() {
+    let buf = '', ev = '', data = [];
+    const out = [];
+    const line = (l) => {
+      if (l.endsWith('\r')) l = l.slice(0, -1);
+      if (l === '') { if (data.length) out.push({ event: ev || 'message', data: data.join('\n') }); ev = ''; data = []; return; }
+      if (l.startsWith(':')) return;   // a comment, used as a keep-alive
+      const i = l.indexOf(':'), field = i < 0 ? l : l.slice(0, i);
+      let val = i < 0 ? '' : l.slice(i + 1); if (val.startsWith(' ')) val = val.slice(1);
+      if (field === 'data') data.push(val); else if (field === 'event') ev = val;
+    };
+    return {
+      push(chunk) { buf += chunk; let i; while ((i = buf.indexOf('\n')) >= 0) { line(buf.slice(0, i)); buf = buf.slice(i + 1); } return out.splice(0); },
+      end() { if (buf) { line(buf); buf = ''; } line(''); return out.splice(0); },
+    };
+  }
+  /** One chunk of an OpenAI-compatible chat stream: { text, finish } or { error } or { done }. */
+  function openaiChunk(data) {
+    if (String(data).trim() === '[DONE]') return { done: true };
+    let j; try { j = JSON.parse(data); } catch { return {}; }
+    if (j && j.error) return { error: typeof j.error === 'string' ? j.error : String(j.error.message || j.error.code || JSON.stringify(j.error)) };
+    const ch = (j && j.choices && j.choices[0]) || {};
+    return { text: (ch.delta && ch.delta.content) || '', finish: ch.finish_reason || null };
+  }
+
+  return { esc, stripThink, parseJSON, repairJSON, cleanText, schemaToGrammar, sceneTemplate, splitText, CHART_TYPES, PALETTE, num, normalizeChart, chartSvg, chartToCSV, chartFromCSV, colorOf, outline, arrowPoints, textStroke, layoutDiagram, sketchToStrokes, normalizeStrokes, fitStrokes, bbox, normalizeScene, PRIMS, frameLevels, splitAudio, isSilent, phraseCut, fmtTime,
+    sampleBuffer, mergeDictation, cleanTask, cleanTasks, packNotes, strictSchema, openaiStrict, nullable, dropNulls, sseParser, openaiChunk };
 });

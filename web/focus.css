@@ -1,13 +1,18 @@
 /* Focus mode: full-screen writing. */
-#focus-mode { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; background: var(--bg, #f6f4ef); color: var(--ink); }
+#focus-mode { position: fixed; inset: 0; z-index: var(--z-focus); display: flex; flex-direction: column; background: var(--paper); color: var(--ink); }
 .fm-bar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; padding-top: calc(10px + env(safe-area-inset-top)); opacity: .55; transition: opacity .2s; }
 #focus-mode:hover .fm-bar, .fm-bar:focus-within { opacity: 1; }
-.fm-stats { flex: 1; text-align: center; font-size: 12.5px; color: var(--ink-3); }
+/* touch screens have no hover to bring the bar back, so it stays fully visible there */
+@media (hover: none) { .fm-bar { opacity: 1; } }
+.fm-stats { flex: 1; text-align: center; font-size: var(--fs-md); color: var(--ink-3); }
 .fm-bar [aria-pressed="true"].ib { background: var(--accent-soft); color: var(--accent); }
 .fm-page { flex: 1; min-height: 0; display: flex; flex-direction: column; width: min(760px, 100%); margin: 0 auto; padding: 8px 24px calc(24px + env(safe-area-inset-bottom)); box-sizing: border-box; }
 .fm-title { border: 0; outline: 0; background: transparent; font-family: inherit; font-weight: 700; font-size: 30px; line-height: 1.25; color: inherit; padding: 8px 0 12px; width: 100%; }
 .fm-text, .fm-preview { flex: 1; min-height: 0; width: 100%; border: 0; outline: 0; background: transparent; color: inherit; font-size: 18px; line-height: 1.7; resize: none; overflow-y: auto; padding: 0 0 40vh; box-sizing: border-box; }
 .fm-text[hidden], .fm-preview[hidden] { display: none; }
+/* Focus indicator that suits distraction-free writing: instead of a ring, a 2px accent bar in the left margin
+   (the shadow is shrunk 8px on every side and moved 10px left, so only a 2px strip shows). */
+.fm-title:focus-visible, .fm-text:focus-visible, .fm-preview:focus-visible { outline: none; box-shadow: -10px 0 0 -8px var(--accent); }
 .fm-preview h1, .fm-preview h2, .fm-preview h3 { line-height: 1.25; }
 #focus-mode.serif .fm-title, #focus-mode.serif .fm-text, #focus-mode.serif .fm-preview { font-family: Georgia, 'Iowan Old Style', 'Times New Roman', serif; }
 body.focus-open { overflow: hidden; }

@@ -10,26 +10,30 @@
   if (!A || !P) return;
   const { S, pushUndo, renderAll, save, toast, promptText } = A;
 
-  const PRI = { high: 'High', medium: 'Medium', low: 'Low' };
+  const PRI = P.PRIORITY_LABEL;
+  const REPEAT_HELP = 'Try: daily, weekly, monthly, or a number of days (2 or more), such as "every 3 days"';
 
   /* ---------- menus ---------- */
+  /** Sets a repeat from typed text (see PDPlanCore.parseRepeatInput). Returns false, changing nothing, when the text makes no sense. */
   function setRepeat(o, raw) {
-    const v = String(raw || '').trim().toLowerCase();
-    if (!v || v === 'none' || v === 'never') { delete o.repeat; return true; }
-    const n = /^(\d+)(\s*days?)?$/.exec(v);
-    let rep = null;
-    if (v === 'daily' || v === 'weekly' || v === 'monthly') rep = v;
-    else if (n && +n[1] >= 2) rep = 'every:' + n[1];
-    if (!rep) { toast('Try: daily, weekly, monthly, or a number of days (2 or more)'); return false; }
+    const rep = P.parseRepeatInput(raw);
+    if (rep === null) { toast(REPEAT_HELP); return false; }
+    if (!rep) { delete o.repeat; return true; }
     o.repeat = rep;
     if (!o.due) o.due = P.todayIso();
     return true;
   }
   async function repeatDialog(o) {
-    const v = await promptText('Repeat', 'daily, weekly, monthly, or a number of days', o.repeat ? P.repeatLabel(o.repeat).toLowerCase().replace('every ', '').replace(' days', '') : '', 'Save', 'e.g. weekly, or 3 for every 3 days (clear to stop)');
-    if (v == null) return;
-    pushUndo();
-    if (setRepeat(o, v)) renderAll();
+    let initial = o.repeat ? P.repeatLabel(o.repeat).toLowerCase() : '', label = 'daily, weekly, monthly, or every N days';
+    for (;;) {
+      const v = await promptText('Repeat', label, initial, 'Save', 'e.g. weekly, or every 3 days (clear to stop)');
+      if (v == null) return;
+      // Check first: a step that changes nothing must not land on the undo list. Ask again, keeping what was typed.
+      if (P.parseRepeatInput(v) === null) { initial = v; label = `Not understood. ${REPEAT_HELP}`; continue; }
+      pushUndo();
+      setRepeat(o, v); renderAll();
+      return;
+    }
   }
 
   /** Menu entries for any note or checklist item (an object with due, repeat, priority, done). */

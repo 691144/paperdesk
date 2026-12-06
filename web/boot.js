@@ -16,13 +16,15 @@
   const DB_NAME = 'paperdesk';
   const STORE = 'kv';
   // Keys that move from localStorage to IndexedDB (big or important ones).
-  const MOVE = (k) => k === 'paperdesk_workspace_v2' || /^pd\.sync\.[a-z]+\.(base|seen|uploaded)$/.test(k);
+  const MOVE = (k) => k === 'paperdesk_workspace_v2' || k.startsWith('pd.file.') || /^pd\.sync\.[a-z]+\.(base|seen|uploaded|snapDays|snap\.\d{4}-\d{2}-\d{2})$/.test(k);
   const SCRIPTS = [
+    // pure cores first: no DOM, no app; every later module may use them at load time
+    'plan-core.js', 'columns-core.js', 'search-core.js', 'retrieve-core.js', 'markdown.js', 'notelinks-core.js', 'reminder-core.js',
     'app.js', 'freeboard_features.js', 'config.js',
     'sync-core.js', 'sync-cloud.js', 'sync.js',
     'send-formats.js', 'send-catalog.js', 'send-connectors.js', 'send.js',
     'ai-render.js', 'ai.js', 'look.js',
-    'columns-core.js', 'tasks.js', 'kanban.js', 'fences.js', 'izzy-import.js', 'ai-tasks.js', 'markdown.js', 'notelinks.js', 'plan-core.js', 'planning.js', 'views.js', 'agenda.js', 'savedviews.js', 'search-core.js', 'retrieve-core.js', 'doctext.js', 'focus.js', 'search.js', 'launch.js', 'capture.js', 'kanban-phone.js',
+    'tasks.js', 'kanban.js', 'fences.js', 'izzy-import.js', 'ai-tasks.js', 'notelinks.js', 'planning.js', 'views.js', 'agenda.js', 'savedviews.js', 'doctext.js', 'focus.js', 'search.js', 'launch.js', 'capture.js', 'kanban-phone.js', 'move.js',
   ];
 
   const cache = new Map();
@@ -39,6 +41,8 @@
   function openDb() {
     return new Promise((resolve, reject) => {
       if (!('indexedDB' in self)) { reject(new Error('IndexedDB is not available')); return; }
+      // Some browsers (private modes, a stuck upgrade) never answer: give up after 8 s and use localStorage.
+      setTimeout(() => reject(new Error('Opening the on-device database took too long')), 8000);
       const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE); };
       req.onsuccess = () => resolve(req.result);
@@ -90,13 +94,16 @@
       }
       // Structured clone now, so later changes to the object are not saved by accident.
       let copy = v;
-      try { copy = v == null ? null : (typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v))); } catch { copy = JSON.parse(JSON.stringify(v)); }
+      if (typeof v === 'string') copy = v;     // strings are immutable: no copy needed (files can be megabytes)
+      else try { copy = v == null ? null : (typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v))); } catch { copy = JSON.parse(JSON.stringify(v)); }
       if (copy == null) cache.delete(k); else cache.set(k, copy);
       pending.set(k, copy);
       if (!flushTimer) flushTimer = setTimeout(flush, 50);
     },
     flush,
     status,
+    /** Stored keys that start with `prefix`. */
+    keys(prefix = '') { return [...cache.keys()].filter((k) => k.startsWith(prefix)); },
     onStatus(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     /** Bytes used and available for this site, when the browser says. */
     async estimate() { try { return await navigator.storage.estimate(); } catch { return null; } },
@@ -107,6 +114,22 @@
   addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
   addEventListener('pagehide', () => flush());
 
+  /* A part of the app that fails to load (offline with an old cache, a blocked file) is said out loud,
+     instead of leaving buttons that silently do nothing. */
+  const failedScripts = [];
+  function scriptFailed(src) {
+    failedScripts.push(src);
+    let el = document.getElementById('boot-warn');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'boot-warn'; el.setAttribute('role', 'alert');
+      el.innerHTML = '<span></span> <button type="button" class="btn">Reload</button>';
+      el.querySelector('button').addEventListener('click', () => location.reload());
+      document.body.appendChild(el);
+    }
+    el.querySelector('span').textContent = `Part of PaperDesk did not load (${failedScripts.join(', ')}), so some features may not work. Your notes are safe. Reload to try again.`;
+  }
+  self.PDBoot = { failedScripts };
+
   function loadScripts() {
     // If the page already finished loading, the app's own "load" listeners
     // would never run, so send them one after the last script.
@@ -114,7 +137,9 @@
     SCRIPTS.forEach((src, i) => {
       const s = document.createElement('script');
       s.src = src; s.async = false;            // keep the order
-      if (late && i === SCRIPTS.length - 1) s.onload = s.onerror = () => dispatchEvent(new Event('load'));
+      const last = late && i === SCRIPTS.length - 1;
+      s.onload = () => { if (last) dispatchEvent(new Event('load')); };
+      s.onerror = () => { scriptFailed(src); if (last) dispatchEvent(new Event('load')); };
       document.body.appendChild(s);
     });
   }

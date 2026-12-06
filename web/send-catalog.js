@@ -8,8 +8,13 @@
      folder  – writes Markdown files into a folder (Chrome and Edge on desktop)
      webhook – posts the PaperDesk Send JSON (or a template) to a web address
      share   – the device's share sheet (phones, Windows, macOS Safari)
-   Steps are plain text; `code` spans are written as `like this`. */
-(function () {
+   Steps are plain text; `code` spans are written as `like this`.
+   `aka` lists extra search words (apps whose only routes are the generic ones here).
+   No browser APIs are needed, so the same code runs in Node for tests. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.PDSendCatalog = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
   const CATS = [
@@ -34,54 +39,32 @@
         { kind: 'copy', flavor: 'html', steps: PASTE('a note in Notes') },
         { kind: 'file', format: 'enex', steps: ['On a Mac, open Notes and choose File → Import to Notes…', 'Pick the downloaded .enex file. Notes keeps checklists and pictures.'] },
       ] },
-    { id: 'keep', name: 'Google Keep', cat: 'notes', mono: 'K', color: '#D89A00', blurb: 'Quick notes and lists',
-      routes: [
-        { kind: 'share', steps: ['On Android choose Keep in the share sheet.'] },
-        { kind: 'copy', flavor: 'text', open: 'https://keep.google.com/', steps: ['Open Google Keep and start a new note.', 'Paste with Ctrl+V. Keep has no public way for apps to add notes, so copy and paste is the route.'] },
-      ] },
     { id: 'evernote', name: 'Evernote', cat: 'notes', mono: 'E', color: '#00A82D', blurb: 'Notes with checklists and files',
       routes: [
         { kind: 'file', format: 'enex', steps: ['In the Evernote desktop app choose File → Import → Evernote export files (.enex).', 'Pick the downloaded file. Checklists, tags and pictures come along.'] },
         { kind: 'email', field: true, per: 'item', steps: ['Find your personal Evernote email address in your account settings (paid plans).', 'Each note is sent as its own email; Evernote turns each one into a note.'] },
         { kind: 'copy', flavor: 'html', steps: PASTE('Evernote') },
       ] },
+    // Notion's API does not accept requests from web apps (no CORS), so there is no direct route.
     { id: 'notion', name: 'Notion', cat: 'notes', mono: 'No', color: '#2F2F2F', blurb: 'Pages or database rows',
       routes: [
-        { kind: 'direct', conn: 'notion' },
         { kind: 'file', format: 'mdzip', steps: ['In Notion open Settings → Import → Text & Markdown.', 'Choose the downloaded .zip. Each note becomes a page.'] },
+        { kind: 'file', format: 'csv:notion', steps: ['Open the Notion database, choose ⋯ → Merge with CSV, and pick the downloaded file. Each note becomes a row.'] },
         { kind: 'copy', flavor: 'md', steps: PASTE('a Notion page') },
       ] },
     { id: 'obsidian', name: 'Obsidian', cat: 'notes', mono: 'Ob', color: '#7C3AED', blurb: 'Markdown files in your vault',
       routes: [
         { kind: 'folder', steps: ['Choose your vault folder (or a folder inside it) once.', 'Each note becomes a Markdown file with tags and dates at the top; pictures go into an attachments folder.'] },
-        { kind: 'scheme', app: 'obsidian', per: 'item', steps: ['Obsidian must be installed on this device.', 'Each note opens Obsidian once and becomes a new file.'] },
+        { kind: 'scheme', app: 'obsidian', steps: ['Obsidian must be installed on this device.', 'Each note opens Obsidian once and becomes a new file.'] },
         { kind: 'file', format: 'mdzip', steps: ['Unzip the download into your vault folder.'] },
-      ] },
-    { id: 'logseq', name: 'Logseq', cat: 'notes', mono: 'Lq', color: '#1F5C66', blurb: 'Outliner and journal',
-      routes: [
-        { kind: 'copy', flavor: 'md', steps: PASTE('a Logseq page or journal') },
-        { kind: 'file', format: 'opml', steps: ['In Logseq choose Settings menu → Import → OPML.', 'Pick the downloaded file.'] },
-        { kind: 'folder', steps: ['Choose the pages folder of your Logseq graph once.'] },
-      ] },
-    { id: 'joplin', name: 'Joplin', cat: 'notes', mono: 'J', color: '#1071D3', blurb: 'Open-source notes',
-      routes: [
-        { kind: 'file', format: 'enex', steps: ['In Joplin choose File → Import → ENEX - Evernote Export File (as Markdown).', 'Pick the downloaded file.'] },
-        { kind: 'copy', flavor: 'md', steps: PASTE('a Joplin note') },
       ] },
     { id: 'bear', name: 'Bear', cat: 'notes', mono: 'B', color: '#DA4B3E', blurb: 'Mac, iPhone and iPad',
       routes: [
-        { kind: 'scheme', app: 'bear', per: 'item', steps: ['Bear must be installed on this device.', 'Each note opens Bear once and becomes a new note with its badges as tags.'] },
+        { kind: 'scheme', app: 'bear', steps: ['Bear must be installed on this device.', 'Each note opens Bear once and becomes a new note with its badges as tags.'] },
         { kind: 'copy', flavor: 'md', steps: PASTE('a Bear note') },
       ] },
     { id: 'drafts', name: 'Drafts', cat: 'notes', mono: 'Dr', color: '#3A6EA5', blurb: 'Capture on Apple devices',
-      routes: [{ kind: 'scheme', app: 'drafts', per: 'item', steps: ['Drafts must be installed on this device.'] }, { kind: 'copy', flavor: 'md', steps: PASTE('Drafts') }] },
-    { id: 'anynotes', name: 'Any other notes app', cat: 'notes', mono: '…', color: '#6B665C', blurb: 'Paste, share or import',
-      routes: [
-        { kind: 'copy', flavor: 'html', steps: ['Open the app where the notes should go.', 'Paste with Ctrl+V (⌘V on a Mac). Most apps keep headings, checklists and links.'] },
-        { kind: 'copy', flavor: 'md', steps: ['Use this when the app understands Markdown (Craft, Bear, Typora, Notion, many developer tools).'] },
-        { kind: 'share', steps: ['Pick the app in the share sheet.'] },
-        { kind: 'file', format: 'mdzip', steps: ['Most apps import a folder of Markdown files. Unzip the download first if the app asks for a folder.'] },
-      ] },
+      routes: [{ kind: 'scheme', app: 'drafts', steps: ['Drafts must be installed on this device.'] }, { kind: 'copy', flavor: 'md', steps: PASTE('Drafts') }] },
 
     /* ---------------- Tasks ---------------- */
     { id: 'mstodo', name: 'Microsoft To Do', cat: 'tasks', mono: 'TD', color: '#2564CF', blurb: 'Tasks with steps and due dates',
@@ -97,16 +80,9 @@
         { kind: 'copy', flavor: 'lines', steps: ['Paste into Todoist\'s quick add. Todoist offers to add each line as its own task.'] },
       ] },
     { id: 'things', name: 'Things 3', cat: 'tasks', mono: 'T3', color: '#3478F6', blurb: 'Mac, iPhone and iPad',
-      routes: [{ kind: 'scheme', app: 'things', per: 'all', steps: ['Things must be installed on this device.', 'All notes are added at once; checklists become Things checklists.'] }] },
-    { id: 'reminders', name: 'Apple Reminders', cat: 'tasks', mono: 'R', color: '#E5533D', blurb: 'iPhone, iPad and Mac',
-      routes: [
-        { kind: 'copy', flavor: 'lines', steps: ['Open a list in Reminders and paste. Each line becomes a reminder.'] },
-        { kind: 'share', steps: ['Choose Reminders in the share sheet.'] },
-      ] },
+      routes: [{ kind: 'scheme', app: 'things', steps: ['Things must be installed on this device.', 'All notes are added at once; checklists become Things checklists.'] }] },
     { id: 'omnifocus', name: 'OmniFocus', cat: 'tasks', mono: 'OF', color: '#7B4FA0', blurb: 'Mac, iPhone and iPad',
-      routes: [{ kind: 'scheme', app: 'omnifocus', per: 'item', steps: ['OmniFocus must be installed on this device. Each note opens OmniFocus once.'] }, { kind: 'copy', flavor: 'lines', steps: PASTE('the OmniFocus inbox') }] },
-    { id: 'ticktick', name: 'TickTick', cat: 'tasks', mono: 'TT', color: '#4772FA', blurb: 'Tasks and habits',
-      routes: [{ kind: 'copy', flavor: 'lines', steps: ['Paste into the "Add task" box. TickTick can add each line as a task.'] }, { kind: 'share', steps: ['On a phone, choose TickTick in the share sheet.'] }] },
+      routes: [{ kind: 'scheme', app: 'omnifocus', steps: ['OmniFocus must be installed on this device. Each note opens OmniFocus once.'] }, { kind: 'copy', flavor: 'lines', steps: PASTE('the OmniFocus inbox') }] },
     { id: 'trello', name: 'Trello', cat: 'tasks', mono: 'Tr', color: '#0C66E4', blurb: 'Cards with checklists',
       routes: [
         { kind: 'direct', conn: 'trello' },
@@ -140,8 +116,6 @@
     /* ---------------- Documents & sheets ---------------- */
     { id: 'gdocs', name: 'Google Docs', cat: 'docs', mono: 'GD', color: '#1A73E8', blurb: 'A new document in your Drive',
       routes: [{ kind: 'direct', conn: 'gdocs' }, { kind: 'copy', flavor: 'html', steps: PASTE('a Google Doc') }] },
-    { id: 'word', name: 'Microsoft Word', cat: 'docs', mono: 'W', color: '#185ABD', blurb: 'A formatted document',
-      routes: [{ kind: 'file', format: 'html', steps: ['Open the downloaded file with Word (right-click → Open with → Word), then save it as .docx.'] }, { kind: 'copy', flavor: 'html', steps: PASTE('a Word document') }] },
     { id: 'pdf', name: 'PDF / print', cat: 'docs', mono: 'PDF', color: '#B42318', blurb: 'Print or save as PDF',
       routes: [{ kind: 'file', format: 'pdf', steps: ['A print window opens. Choose "Save as PDF" as the printer to make a PDF.'] }] },
     { id: 'excel', name: 'Excel / Google Sheets', cat: 'docs', mono: 'XL', color: '#107C41', blurb: 'One row per note',
@@ -152,8 +126,9 @@
     /* ---------------- Calendars ---------------- */
     { id: 'gcal', name: 'Google Calendar', cat: 'calendar', mono: 'GC', color: '#1A73E8', blurb: 'Dated notes as events',
       routes: [{ kind: 'file', format: 'ics-events', steps: ['In Google Calendar open Settings → Import & export → Import.', 'Pick the downloaded .ics file and the calendar to add it to. Only notes with a date are included.'] }] },
-    { id: 'outlookcal', name: 'Outlook calendar', cat: 'calendar', mono: 'OC', color: '#0F6CBD', blurb: 'Events and to-dos',
-      routes: [{ kind: 'file', format: 'ics', steps: ['Outlook on the web: Calendar → Add calendar → Upload from file.', 'Outlook for Windows/Mac: open the downloaded .ics file. Only notes with a date are included.'] }] },
+    // Outlook ignores calendar to-dos, so it gets everything as events.
+    { id: 'outlookcal', name: 'Outlook calendar', cat: 'calendar', mono: 'OC', color: '#0F6CBD', blurb: 'Dated notes as events',
+      routes: [{ kind: 'file', format: 'ics-events', steps: ['Outlook on the web: Calendar → Add calendar → Upload from file.', 'Outlook for Windows/Mac: open the downloaded .ics file. Only notes with a date are included.'] }] },
     { id: 'applecal', name: 'Apple Calendar', cat: 'calendar', mono: 'AC', color: '#E5533D', blurb: 'Mac, iPhone and iPad',
       routes: [{ kind: 'file', format: 'ics-events', steps: ['Open the downloaded .ics file and choose the calendar. Only notes with a date are included.'] }] },
 
@@ -179,16 +154,31 @@
     { id: 'ifttt', name: 'IFTTT', cat: 'auto', mono: 'If', color: '#222222', blurb: 'Applets', routes: [{ kind: 'webhook', preset: 'ifttt' }] },
     { id: 'pipedream', name: 'Pipedream', cat: 'auto', mono: 'Pd', color: '#2F2F2F', blurb: 'Workflows for developers', routes: [{ kind: 'webhook', preset: 'pipedream' }] },
     { id: 'shortcuts', name: 'Apple Shortcuts', cat: 'auto', mono: 'Sc', color: '#E1306C', blurb: 'Run a shortcut with the notes',
-      routes: [{ kind: 'scheme', app: 'shortcuts', per: 'all', steps: ['Make a shortcut that takes text as input (for example "Add to Notes" or "Add Reminder").', 'Type its exact name below. The notes are passed to it as text.'] }] },
+      routes: [{ kind: 'scheme', app: 'shortcuts', steps: ['Make a shortcut that takes text as input (for example "Add to Notes" or "Add Reminder").', 'Type its exact name below. The notes are passed to it as text.'] }] },
 
-    /* ---------------- Files ---------------- */
+    /* ---------------- Files and clipboard (the generic routes every app can use) ---------------- */
+    { id: 'clip', name: 'Copy or share', cat: 'files', mono: 'Cp', color: '#4A463F', blurb: 'Paste into any app',
+      aka: 'any other app clipboard paste google keep logseq joplin ticktick apple reminders craft typora word',
+      routes: [
+        { kind: 'copy', flavor: 'html', steps: ['Open the app where the notes should go.', 'Paste with Ctrl+V (⌘V on a Mac). Most apps keep headings, checklists and links.'] },
+        { kind: 'copy', flavor: 'md', steps: ['Use this when the app understands Markdown (Logseq, Joplin, Craft, Typora, many developer tools).'] },
+        { kind: 'copy', flavor: 'text', steps: ['Use this for apps that only take plain text, such as Google Keep.'] },
+        { kind: 'copy', flavor: 'lines', steps: ['One line per note, or per open checklist item. Task apps such as TickTick and Apple Reminders add each pasted line as a task.'] },
+        { kind: 'share', steps: ['Pick the app in the share sheet (Keep, Reminders, TickTick and others appear there on phones).'] },
+      ] },
     { id: 'f-md', name: 'Markdown file', cat: 'files', mono: 'MD', color: '#4A463F', blurb: 'One .md file', routes: [{ kind: 'file', format: 'md' }] },
-    { id: 'f-mdzip', name: 'Markdown folder (.zip)', cat: 'files', mono: 'ZIP', color: '#4A463F', blurb: 'One file per note + attachments', routes: [{ kind: 'file', format: 'mdzip' }] },
-    { id: 'f-html', name: 'Web page (.html)', cat: 'files', mono: 'HT', color: '#4A463F', blurb: 'Opens in any browser or Word', routes: [{ kind: 'file', format: 'html' }] },
+    { id: 'f-mdzip', name: 'Markdown files', cat: 'files', mono: 'ZIP', color: '#4A463F', blurb: 'One file per note + attachments', aka: 'logseq joplin folder vault zip',
+      routes: [
+        { kind: 'file', format: 'mdzip', steps: ['Most apps import a folder of Markdown files. Unzip the download first if the app asks for a folder.'] },
+        { kind: 'folder', steps: ['Choose the folder once (for Logseq, the pages folder of your graph).'] },
+      ] },
+    { id: 'f-html', name: 'Web page (.html)', cat: 'files', mono: 'HT', color: '#4A463F', blurb: 'Opens in any browser or Word', aka: 'microsoft word document docx',
+      routes: [{ kind: 'file', format: 'html', steps: ['Open it in a browser, or with Word (right-click → Open with → Word) and save it as .docx.'] }] },
     { id: 'f-txt', name: 'Plain text', cat: 'files', mono: 'TXT', color: '#4A463F', blurb: 'Simple .txt', routes: [{ kind: 'file', format: 'txt' }] },
     { id: 'f-csv', name: 'CSV spreadsheet', cat: 'files', mono: 'CSV', color: '#4A463F', blurb: 'Choose the columns', routes: [{ kind: 'file', format: 'csv-custom' }] },
     { id: 'f-json', name: 'JSON (PaperDesk Send)', cat: 'files', mono: '{}', color: '#4A463F', blurb: 'For developers and custom tools', routes: [{ kind: 'file', format: 'json' }] },
-    { id: 'f-enex', name: 'Evernote format (.enex)', cat: 'files', mono: 'EX', color: '#4A463F', blurb: 'Evernote, Apple Notes, Joplin…', routes: [{ kind: 'file', format: 'enex' }] },
+    { id: 'f-enex', name: 'Evernote format (.enex)', cat: 'files', mono: 'EX', color: '#4A463F', blurb: 'Evernote, Apple Notes, Joplin…', aka: 'joplin',
+      routes: [{ kind: 'file', format: 'enex', steps: ['Joplin: File → Import → ENEX - Evernote Export File (as Markdown), then pick the downloaded file.'] }] },
     { id: 'f-ics', name: 'Calendar (.ics)', cat: 'files', mono: 'ICS', color: '#4A463F', blurb: 'Dated notes', routes: [{ kind: 'file', format: 'ics' }] },
     { id: 'f-opml', name: 'Outline (.opml)', cat: 'files', mono: 'OP', color: '#4A463F', blurb: 'Outliners and mind maps', routes: [{ kind: 'file', format: 'opml' }] },
   ];
@@ -201,10 +191,122 @@
     powerautomate: { name: 'Power Automate', steps: ['Create a flow with the trigger "When an HTTP request is received" and save it to get the URL.', 'Paste it below. Use "Generate from sample" with the JSON shown under Format, so the flow knows the fields.'] },
     ifttt: { name: 'IFTTT', steps: ['Create an applet with "Webhooks → Receive a web request with a JSON payload" and an event name, e.g. paperdesk.', 'Your URL is https://maker.ifttt.com/trigger/<event>/json/with/key/<your key> (key from the Webhooks service Documentation page).'] },
     pipedream: { name: 'Pipedream', steps: ['Create a workflow with an HTTP / Webhook trigger and copy the endpoint URL.', 'Paste it below and press Send test.'] },
-    teams: { name: 'Microsoft Teams', template: 'teams', steps: ['In the channel choose ⋯ → Workflows → "Post to a channel when a webhook request is received", finish the steps and copy the URL.', 'Paste it below. Each note is posted as a card.'] },
+    teams: { name: 'Microsoft Teams', steps: ['In the channel choose ⋯ → Workflows → "Post to a channel when a webhook request is received", finish the steps and copy the URL.', 'Paste it below. Each note is posted as a card.'] },
     jira: { name: 'Jira', steps: ['Create an Automation rule with the trigger "Incoming webhook" and copy its URL.', 'Add the action "Create issue" and use {{webhookData.items}} fields (title, text) in the summary and description.'] },
     custom: { name: 'Your tool', steps: [] },
   };
 
-  window.PDSendCatalog = { CATS, D, HOOKS };
-})();
+  /* ---------------------------------------------------------- route keys */
+  /** A route's stable name inside its destination, e.g. "direct:todoist" or "file:csv:asana".
+      Saved destinations store this rather than the route's position, so reordering or
+      removing routes in an app update can never switch a saved destination to another route. */
+  function routeKey(r) {
+    if (!r || typeof r !== 'object') return '';
+    const sub = { direct: r.conn, scheme: r.app, copy: r.flavor, file: r.format, webhook: r.preset || 'custom' }[r.kind];
+    return sub ? `${r.kind}:${sub}` : String(r.kind || '');
+  }
+  const destById = (id) => D.find((d) => d.id === id) || null;
+  const findRoute = (d, key) => (d && key ? d.routes.find((r) => routeKey(r) === key) || null : null);
+
+  /* Older saved destinations remember a route by its position in the lists as they
+     were before route keys. For destinations whose list has changed since, this
+     gives the route key each old position means now ('' or a missing key = removed). */
+  const LEGACY = {
+    notion: ['direct:notion', 'file:mdzip', 'copy:md'],
+    outlookcal: ['file:ics-events'],
+    keep: ['share', 'copy:text'],
+    logseq: ['copy:md', 'file:opml', 'folder'],
+    joplin: ['file:enex', 'copy:md'],
+    reminders: ['copy:lines', 'share'],
+    ticktick: ['copy:lines', 'share'],
+    anynotes: ['copy:html', 'copy:md', 'share', 'file:mdzip'],
+    word: ['file:html', 'copy:html'],
+  };
+  // Removed tiles: their saved destinations move to the generic tile with the same routes.
+  const MOVED = { keep: 'clip', logseq: 'f-mdzip', joplin: 'f-enex', reminders: 'clip', ticktick: 'clip', anynotes: 'clip', word: 'f-html' };
+
+  /* The ways "Your own tool" can accept items: [method, title, explanation]. */
+  const CUSTOM_METHODS = [
+    ['webhook', 'Web address (webhook or API)', 'Posts JSON to your tool, an automation, or any API that accepts requests from browsers.'],
+    ['urltpl', 'Link or app address', 'Opens a link with the note filled in, e.g. https://tool/new?title=… or myapp://add?…'],
+    ['email', 'Email address', 'Many tools create items from emails sent to a special address.'],
+    ['file:csv-custom', 'CSV file with your columns', 'For tools that import spreadsheets.'],
+    ['file:json', 'JSON file (PaperDesk Send)', 'For your own scripts and importers.'],
+    ['file:mdzip', 'Markdown files (.zip)', 'For tools that import a folder of Markdown files.'],
+    ['folder', 'Folder on this computer', 'Writes Markdown files into a folder your tool watches (Chrome and Edge).'],
+  ];
+  function customRoute(method) {
+    if (method === 'webhook') return { kind: 'webhook', preset: 'custom' };
+    if (method === 'urltpl') return { kind: 'urltpl' };
+    if (method === 'email') return { kind: 'email', field: true, per: 'item', steps: ['Enter the address your tool gives for creating items by email.'] };
+    if (method === 'folder') return { kind: 'folder', steps: ['Choose the folder your tool reads from.'] };
+    return { kind: 'file', format: String(method).split(':')[1] };
+  }
+
+  /* ------------------------------------------------- saved destinations */
+  const UNSAFE_LINK = /^\s*(javascript|data|vbscript|blob|file):/i;
+  const ONE_LINE = /token|key|secret|password|url|host|server|topic|^to$/i;
+  const plainObj = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
+  function cleanCfg(cfg) {
+    const out = {};
+    for (const [k, v] of Object.entries(plainObj(cfg))) {
+      if (!/^[A-Za-z][\w-]{0,40}$/.test(k)) continue;
+      if (k === 'cols') {
+        const cols = Array.isArray(v) ? v.filter((c) => Array.isArray(c) && typeof c[0] === 'string' && typeof c[1] === 'string').slice(0, 40).map((c) => [c[0].slice(0, 40), c[1].slice(0, 200)]) : [];
+        if (cols.length) out.cols = cols;
+      } else if (typeof v === 'string') out[k] = (ONE_LINE.test(k) ? v.trim() : v).slice(0, 20000);
+      else if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) out[k] = v;
+    }
+    return out;
+  }
+  /**
+   * Checks and updates one saved destination, from this device or from an imported file.
+   * Old records get a route key; records for removed tiles move to their generic tile;
+   * a custom tool's route is rebuilt from its method, never taken from the file.
+   * Returns null for records that cannot be used. routeKey may name a route that no
+   * longer exists: the dialog then asks the user to choose another way.
+   */
+  function cleanSaved(s) {
+    if (!s || typeof s !== 'object' || typeof s.destId !== 'string') return null;
+    const out = {
+      id: typeof s.id === 'string' && /^[\w-]{1,40}$/.test(s.id) ? s.id : '',
+      destId: s.destId, routeKey: typeof s.routeKey === 'string' ? s.routeKey : '',
+      name: String(s.name || '').slice(0, 200), cfg: cleanCfg(s.cfg), opts: {},
+      lastUsed: Number(s.lastUsed) || 0,
+    };
+    for (const [k, v] of Object.entries(plainObj(s.opts))) if (/^[A-Za-z]\w{0,40}$/.test(k) && typeof v === 'string') out.opts[k] = v.slice(0, 100);
+    if (out.destId === 'custom') {
+      if (!CUSTOM_METHODS.some(([k]) => k === s.method)) return null;
+      out.method = s.method; out.route = customRoute(s.method); out.routeKey = routeKey(out.route);
+      if (!out.name.trim()) out.name = 'Your tool';
+      if (out.route.kind === 'urltpl' && UNSAFE_LINK.test(out.cfg.template || '')) out.cfg.template = '';
+      return out;
+    }
+    if (typeof s.routeKey !== 'string') {
+      const keys = LEGACY[s.destId] || (destById(s.destId)?.routes || []).map(routeKey);
+      out.routeKey = keys[Number.isInteger(s.routeIdx) && s.routeIdx >= 0 ? s.routeIdx : 0] || '';
+    }
+    if (!destById(out.destId) && MOVED[out.destId]) out.destId = MOVED[out.destId];
+    return destById(out.destId) ? out : null;
+  }
+  /** True when two saved destinations send to the same place the same way (so one replaces the other). */
+  const sameSaved = (a, b) => !!a && !!b && a.destId === b.destId && a.routeKey === b.routeKey && a.name === b.name && (a.destId !== 'custom' || a.method === b.method);
+
+  // Webhook addresses, topics, email-in addresses and templates work like passwords
+  // (anyone who has one can post), so they count as secrets too.
+  const SECRET = /token|secret|key|password|headers|hook|url|topic|auth|template/i;
+  const isSecretKey = (k) => k === 'to' || SECRET.test(k);
+  /** A copy of a saved destination without its secrets, also scrubbed from its name. */
+  function stripSecrets(s) {
+    const cfg = {}, gone = [];
+    for (const [k, v] of Object.entries(plainObj(s.cfg))) {
+      if (!isSecretKey(k)) cfg[k] = v;
+      else if (typeof v === 'string' && v.length >= 4) gone.push(v);
+    }
+    let name = String(s.name || '');
+    for (const v of gone) name = name.split(v).join('…');
+    return { ...s, name, cfg };
+  }
+
+  return { CATS, D, HOOKS, routeKey, destById, findRoute, LEGACY, MOVED, CUSTOM_METHODS, customRoute, cleanSaved, sameSaved, isSecretKey, stripSecrets, UNSAFE_LINK };
+});

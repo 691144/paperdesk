@@ -16,6 +16,19 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  /* ---------- tags: one parser for every place that reads tags ---------- */
+  /** Normalises one tag: trimmed, leading # removed, inner spaces collapsed. Case is kept; compare with tagKey. */
+  function normTag(t) { return String(t == null ? '' : t).trim().replace(/^#+/, '').replace(/\s+/g, ' ').trim().slice(0, 60); }
+  /** Case-insensitive key for comparing and grouping tags. */
+  function tagKey(t) { return normTag(t).toLowerCase(); }
+  /** Splits typed text (commas, semicolons or new lines) or an array into unique tags, first spelling wins. */
+  function parseTags(v) {
+    const parts = Array.isArray(v) ? v : String(v == null ? '' : v).split(/[,;\n]+/);
+    const seen = new Set(), out = [];
+    for (const p of parts) { const t = normTag(p); const k = t.toLowerCase(); if (t && !seen.has(k)) { seen.add(k); out.push(t); } }
+    return out;
+  }
+
   /* ---------- ranks: strings that sort between any two others ---------- */
   const D = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
   /** A rank strictly between a and b. a: '' or null = start, b: null = end. Never ends in '0'. */
@@ -32,6 +45,8 @@
       out += D[ca]; i++; b = null;            // neighbours: go one digit deeper
     }
   }
+  /** True when the ranks are missing, repeated or out of order (two devices added to the same empty column). */
+  const ranksBroken = (list) => list.some((x, i) => !x.rank || (i > 0 && !(list[i - 1].rank < x.rank)));
   /** n ranks spread evenly from the start (for numbering a whole list). */
   function spreadRanks(n) {
     const out = []; let prev = '';
@@ -42,7 +57,7 @@
 
   /* ---------- columns ---------- */
   const COLORS = ['blue', 'orange', 'green', 'purple', 'pink', 'yellow', 'gray', 'red'];
-  const DEFAULTS = [['To do', 'blue'], ['Doing', 'orange'], ['Done', 'green']];
+  const DEFAULTS = [['To do', 'blue', 'col_todo'], ['Doing', 'orange', 'col_doing'], ['Done', 'green', 'col_done']];
   const uid = (p) => p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
   function columnsOf(board) {
@@ -54,7 +69,8 @@
     if (hasColumns(board)) return false;
     board.columns = {};
     const ranks = spreadRanks(DEFAULTS.length);
-    DEFAULTS.forEach(([title, color], i) => { board.columns[uid('col')] = { title, color, rank: ranks[i] }; });
+    // fixed ids: two devices that each create the defaults before syncing must end up with one set, not two
+    DEFAULTS.forEach(([title, color, id], i) => { board.columns[id] = { title, color, rank: ranks[i] }; });
     return true;
   }
   function addColumn(board, title, color, afterId) {
@@ -69,6 +85,7 @@
   /** Moves a column so it sits before `beforeId` (null = last). */
   function moveColumn(board, id, beforeId) {
     const cols = columnsOf(board).filter((c) => c.id !== id);
+    if (ranksBroken(cols)) { const r = spreadRanks(cols.length); cols.forEach((c, k) => { board.columns[c.id].rank = r[k]; c.rank = r[k]; }); }
     const i = beforeId ? cols.findIndex((c) => c.id === beforeId) : cols.length;
     const a = i > 0 ? cols[i - 1].rank : '', b = i >= 0 && i < cols.length ? cols[i].rank : null;
     board.columns[id].rank = rankBetween(a, b);
@@ -91,7 +108,7 @@
   function placeCard(board, note, colId, beforeId) {
     const list = cardsIn(board, colId).filter((n) => n.id !== note.id);
     // Ranks may be missing on notes that were never sorted: number the list first.
-    if (list.some((n) => !n.rank)) { const r = spreadRanks(list.length); list.forEach((n, i) => { n.rank = r[i]; }); }
+    if (ranksBroken(list)) { const r = spreadRanks(list.length); list.forEach((n, i) => { n.rank = r[i]; }); }
     const i = beforeId ? list.findIndex((n) => n.id === beforeId) : -1;
     const at = i < 0 ? list.length : i;
     const a = at > 0 ? list[at - 1].rank : '', b = at < list.length ? list[at].rank : null;
@@ -99,28 +116,69 @@
     note.rank = rankBetween(a, b);
     return note;
   }
-  /** Moves a note one column left (-1) or right (+1). The Inbox counts as the place before the first column. */
-  function stepColumn(board, note, dir) {
+  /** The column one step left (-1) or right (+1) of the note's: an id, null for the Inbox, or undefined when it is already at the end.
+      The Inbox counts as the place before the first column. */
+  function stepTarget(board, note, dir) {
     const ids = [null, ...columnsOf(board).map((c) => c.id)];
     const i = ids.indexOf(colOf(board, note));
     const j = Math.max(0, Math.min(ids.length - 1, i + dir));
-    if (j === i) return false;
-    placeCard(board, note, ids[j], null);
+    return j === i ? undefined : ids[j];
+  }
+  /** Moves a note one column left (-1) or right (+1). Returns false when it is already at the end. */
+  function stepColumn(board, note, dir) {
+    const to = stepTarget(board, note, dir);
+    if (to === undefined) return false;
+    placeCard(board, note, to, null);
     return true;
+  }
+  /** The column on toBoard that matches column colId of fromBoard (the same id on the same desk, else the same name).
+      Returns null for the Inbox, or undefined when toBoard has no such column. */
+  function sameColumn(fromBoard, colId, toBoard) {
+    if (!colId) return null;
+    if (fromBoard === toBoard) return toBoard.columns?.[colId] ? colId : undefined;
+    const title = fromBoard.columns?.[colId]?.title;
+    const key = title && title.trim().toLowerCase();
+    const match = key && columnsOf(toBoard).find((c) => String(c.title || '').trim().toLowerCase() === key);
+    return match ? match.id : undefined;
   }
   /** When a note moves to another desk: keep a column with the same name there, else Inbox. */
   function carryColumn(fromBoard, toBoard, note) {
-    const title = note.col && fromBoard.columns?.[note.col]?.title;
-    const match = title && columnsOf(toBoard).find((c) => c.title.trim().toLowerCase() === title.trim().toLowerCase());
-    if (match) placeCard(toBoard, note, match.id, null); else { delete note.col; delete note.rank; }
+    const to = sameColumn(fromBoard, note.col, toBoard);
+    if (to) placeCard(toBoard, note, to, null); else { delete note.col; delete note.rank; }
+  }
+  /** Every column's cards in one pass: a Map from column id (null = Inbox) to its notes in order. */
+  function cardsByColumn(board, notes = board.notes || []) {
+    const out = new Map([[null, []], ...columnsOf(board).map((c) => [c.id, []])]);
+    for (const n of notes) out.get(colOf(board, n)).push(n);
+    for (const list of out.values()) list.sort(byRank);
+    return out;
+  }
+  /** A rank that puts a note at index `at` of a list shown in rank order (the list without that note),
+      or null when no rank fits there (the neighbours have equal or missing ranks). */
+  function rankAt(list, at) {
+    const a = at > 0 ? list[at - 1].rank || '' : '';
+    const b = at < list.length ? list[at].rank || '' : null;
+    if (b === '' || (b != null && a >= b)) return null;
+    return rankBetween(a, b);
   }
 
   /* ---------- tags (free-text, per note) ---------- */
   const tagsOf = (n) => (Array.isArray(n.tags) ? n.tags : []);
-  function allTags(notes) {
+  /** Every tag used by the notes, once each whatever its case (first spelling wins), sorted. */
+  function allTags(notes, tagsFn = tagsOf) {
     const seen = new Map();
-    for (const n of notes) for (const t of tagsOf(n)) { const k = t.toLowerCase(); if (!seen.has(k)) seen.set(k, t); }
+    for (const n of notes) for (const t of tagsFn(n)) { const k = tagKey(t); if (k && !seen.has(k)) seen.set(k, normTag(t)); }
     return [...seen.values()].sort((a, b) => a.localeCompare(b));
+  }
+  /** Notes grouped by tag in one pass, ignoring case: { groups: Map(tagKey -> notes), none: notes without tags }. */
+  function groupByTag(notes, tagsFn = tagsOf) {
+    const groups = new Map(), none = [];
+    for (const n of notes) {
+      const keys = new Set(tagsFn(n).map(tagKey).filter(Boolean));
+      if (!keys.size) { none.push(n); continue; }
+      for (const k of keys) { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(n); }
+    }
+    return { groups, none };
   }
 
   /* ---------- fences: frames behind each column's notes on the canvas ---------- */
@@ -211,23 +269,14 @@
     return { frames, notes, bounds };
   }
 
-  /** Inbox notes covered by frames move below the frames, in a row. Returns {noteId: {x,y}}. */
-  function clearFrames(frames, loose, bounds) {
-    const out = {}; let x = bounds.x, y = bounds.y + bounds.h + FGAP, rowH = 0;
-    const fs = Object.values(frames);
-    for (const n of loose) {
-      if (!fs.some((f) => overlaps(n, f, 8))) continue;
-      if (x > bounds.x && x + n.w > bounds.x + Math.max(bounds.w, 900)) { x = bounds.x; y += rowH + GAP; rowH = 0; }
-      out[n.id] = { x, y }; x += n.w + GAP; rowH = Math.max(rowH, n.h);
-    }
-    return out;
-  }
+  // (Inbox notes that a frame covers are moved out by fences.js, pushOutLoose, which also avoids the other notes.)
 
   return {
-    rankBetween, spreadRanks, byRank, COLORS,
+    rankBetween, spreadRanks, byRank, rankAt, COLORS,
     columnsOf, hasColumns, ensureColumns, addColumn, moveColumn, deleteColumn, colOf,
-    cardsIn, placeCard, stepColumn, carryColumn, tagsOf, allTags,
-    frameAt, fitFrame, spotInFrame, packNotes, arrange, clearFrames, inside, overlaps,
+    cardsIn, cardsByColumn, placeCard, stepTarget, stepColumn, sameColumn, carryColumn,
+    tagsOf, allTags, groupByTag, normTag, tagKey, parseTags,
+    frameAt, fitFrame, spotInFrame, packNotes, arrange, inside, overlaps,
     FENCE: { PAD, HEAD, GAP, FGAP, MIN_W, MIN_H },
   };
 });

@@ -1,4 +1,4 @@
-// Run with: node --test tests
+// Run with: node --test tests/*.test.js
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const P = require('../web/plan-core.js');
@@ -79,4 +79,48 @@ test('month grid: Monday-first weeks that cover the whole month', () => {
   assert.ok(g.every((w) => w.length === 7));
   assert.equal(P.monthGrid(2026, 1)[0][0], '2026-01-26'); // February 2026 starts on a Sunday too
   assert.equal(P.monthGrid(2027, 1).length, 4);            // February 2027 fits in four weeks from Monday 1 Feb
+});
+
+test('a monthly item keeps its day of the month, and a late tick skips dates that have passed', () => {
+  const P = require('../web/plan-core.js');
+  const o = { due: '2026-01-31', repeat: 'monthly', done: true, tasks: [{ title: 'a', done: true }] };
+  P.advance(o, new Date(2026, 0, 31, 12));
+  assert.equal(o.due, '2026-02-28');
+  o.done = true; P.advance(o, new Date(2026, 1, 28, 12));
+  assert.equal(o.due, '2026-03-31');
+  assert.equal(o.tasks[0].done, false, 'checklist items start open again');
+  const late = { due: '2026-01-01', repeat: 'daily', done: true };
+  P.advance(late, new Date(2026, 0, 11, 12));
+  assert.equal(late.due, '2026-01-12', 'ticked ten days late: next is tomorrow, not still overdue');
+});
+
+test('repeat input: words, numbers and the label the dialog shows', () => {
+  const R = P.parseRepeatInput;
+  assert.equal(R('daily'), 'daily');
+  assert.equal(R('Every day'), 'daily');
+  assert.equal(R('weekly'), 'weekly');
+  assert.equal(R('every week'), 'weekly');
+  assert.equal(R('Monthly'), 'monthly');
+  assert.equal(R('3'), 'every:3');
+  assert.equal(R('3 days'), 'every:3');
+  assert.equal(R('Every 3 days'), 'every:3');
+  assert.equal(R(P.repeatLabel('every:10')), 'every:10');
+  assert.equal(R('every 2 weeks'), 'every:14');
+  assert.equal(R('1'), 'daily');
+  assert.equal(R(''), '');
+  assert.equal(R('never'), '');
+  assert.equal(R('0'), null);
+  assert.equal(R('sometimes'), null);
+});
+
+test('compareDue puts the soonest first, then by time, undated last; priorityRank orders high to none', () => {
+  const list = [{ due: '2026-03-02' }, {}, { due: '2026-03-01', dueTime: '10:00' }, { due: '2026-03-01' }, { due: '2026-03-01', dueTime: '08:00' }];
+  assert.deepEqual(list.sort(P.compareDue).map((x) => (x.due || '-') + (x.dueTime || '')), ['2026-03-0108:00', '2026-03-0110:00', '2026-03-01', '2026-03-02', '-']);
+  assert.deepEqual(['low', undefined, 'high', 'medium'].sort((a, b) => P.priorityRank(a) - P.priorityRank(b)), ['high', 'medium', 'low', undefined]);
+});
+
+test('weekday names start on Monday and follow the locale', () => {
+  assert.equal(P.weekdayNames('en-GB')[0], 'Mon');
+  assert.equal(P.weekdayNames('en-GB')[6], 'Sun');
+  assert.equal(P.weekdayNames('el-GR').length, 7);
 });

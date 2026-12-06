@@ -8,7 +8,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const icon = (id, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const MOD = IS_MAC ? '⌘' : 'Ctrl ';
-const uid = (p) => p + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+// Ids are made on several devices that sync: time first (sorts by age), then 48 random bits from the crypto source.
+const uid = (p) => { const r = new Uint32Array(2); crypto.getRandomValues(r); return p + '_' + Date.now().toString(36) + r[0].toString(36) + (r[1] & 0xffff).toString(36); };
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const isPhone = () => window.matchMedia('(max-width: 719px)').matches;
 
@@ -52,11 +53,99 @@ const BADGES = [
 ];
 const B = Object.fromEntries(BADGES.map((b) => [b.id, b]));
 
-const PROVIDERS = [
-  { id: 'google', name: 'Google Drive', hint: 'Private app folder in your Drive' },
-  { id: 'microsoft', name: 'OneDrive', hint: 'Apps folder in your OneDrive' },
-  { id: 'localDevicePwa', name: 'This device only', hint: 'Stored in this browser' },
-];
+/* ------------------------------------------------------------------
+   Badges are views of the note's real fields, so a label is stored once:
+     Urgent   = priority "high"        Verified = done
+     the other chips are built-in tags (they keep their icon and colour)
+     Star, Pin and Circle are flags kept in n.badges
+   `deadline` is the tag "deadline" (the due date itself is n.due).
+   ------------------------------------------------------------------ */
+const BADGE_TAGS = { raise: 'raised', deadline: 'deadline', review: 'review', followUp: 'follow-up', question: 'question', flag: 'flagged', significance: 'significant' };
+const TAG_BADGES = Object.fromEntries(Object.entries(BADGE_TAGS).map(([b, t]) => [t, b]));
+const sameTag = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+const hasTagNamed = (n, t) => Array.isArray(n.tags) && n.tags.some((x) => sameTag(x, t));
+function hasBadge(n, id) {
+  if (id === 'urgent') return n.priority === 'high';
+  if (id === 'verified') return !!n.done;
+  if (BADGE_TAGS[id]) return hasTagNamed(n, BADGE_TAGS[id]);
+  return (n.badges || []).includes(id);
+}
+/** Badge ids that show on the note: flags in the order they were added, then the chips. */
+const badgesOf = (n) => [...(n.badges || []), ...BADGES.filter((b) => b.kind === 'chip' && hasBadge(n, b.id)).map((b) => b.id)];
+/** The chip badges to draw. Cards that already show priority and done state leave those two out. */
+const chipsOf = (n, { card = false } = {}) => BADGES.filter((b) => b.kind === 'chip' && !(card && (b.id === 'urgent' || b.id === 'verified')) && hasBadge(n, b.id)).map((b) => b.id);
+/** Tags that are not one of the built-in label tags (those draw as chips). */
+const plainTags = (n) => (Array.isArray(n.tags) ? n.tags : []).filter((t) => !TAG_BADGES[String(t).trim().toLowerCase()]);
+function setBadge(n, id, on) {
+  if (id === 'urgent') { if (on) n.priority = 'high'; else if (n.priority === 'high') delete n.priority; }
+  else if (id === 'verified') { if (on) n.done = true; else delete n.done; }
+  else if (BADGE_TAGS[id]) {
+    const t = BADGE_TAGS[id], rest = (n.tags || []).filter((x) => !sameTag(x, t));
+    const next = on ? [...rest, t] : rest;
+    if (next.length) n.tags = next; else delete n.tags;
+  } else {
+    const rest = (n.badges || []).filter((b) => b !== id);
+    n.badges = on ? [...rest, id] : rest;
+  }
+}
+/* ------------------------------------------------------------------
+   One date model: n.due / n.dueTime. Calendar, invitation and reminder notes keep their own meta
+   fields for their editors (meta.date/time, meta.dateIso/time24); this keeps the two in step, so the
+   agenda, search, planning and Send see every dated note and rescheduling one anywhere moves it everywhere.
+   meta.dueMirror remembers what was last copied, to tell which side was edited.
+   ------------------------------------------------------------------ */
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/, TIME_RE = /^\d{1,2}:\d{2}$/;
+const hhmm = (t) => (TIME_RE.test(t || '') ? t.padStart(5, '0') : '');
+function reconcileDue(n) {
+  if (n.type !== 'alarm' && n.type !== 'calendar' && n.type !== 'invitation') return;
+  const m = n.meta || (n.meta = {});
+  const [dk, tk] = n.type === 'alarm' ? ['dateIso', 'time24'] : ['date', 'time'];
+  const cur = `${DATE_RE.test(n.due || '') ? n.due : ''} ${DATE_RE.test(n.due || '') ? hhmm(n.dueTime) : ''}`.trim();
+  const mine = `${DATE_RE.test(m[dk] || '') ? m[dk] : ''} ${hhmm(m[tk])}`.trim();
+  const mirror = m.dueMirror || '';
+  if (cur !== mirror) {                       // due was changed elsewhere (agenda, board, planning): the note's own fields follow
+    if (cur) {
+      const [d, t] = cur.split(' ');
+      m[dk] = d; if (t) m[tk] = t;
+      if (n.type === 'alarm') m.alarmTime = `${d} ${hhmm(m[tk]) || ''}`.trim();
+    } else delete m[dk];
+    m.dueMirror = cur;
+  } else if (mine !== mirror) {               // the note's editor changed its own fields: due follows
+    if (DATE_RE.test(m[dk] || '')) { n.due = m[dk]; if (hhmm(m[tk])) n.dueTime = hhmm(m[tk]); else delete n.dueTime; }
+    else { delete n.due; delete n.dueTime; }
+    m.dueMirror = `${n.due || ''} ${n.due ? hhmm(n.dueTime) : ''}`.trim();
+  }
+}
+/** A small letter icon for a site, drawn here: asking a favicon service would tell it every site you save. */
+/**
+ * An address that may go into src or href: web pages, blob: addresses made on this device, and stored file data
+ * of an allowed kind (dataKinds is a pattern for the type after "data:", for example /^image\//). Anything else,
+ * such as javascript: or a data: page, gives ''.
+ */
+function safeUrl(u, dataKinds = null) {
+  const s = String(u ?? '').trim();
+  if (/^https?:\/\//i.test(s) || /^blob:/i.test(s)) return s;
+  const m = /^data:([^;,]*)[;,]/i.exec(s);
+  if (m && dataKinds && dataKinds.test(m[1].toLowerCase())) return s;
+  return '';
+}
+/** A file name made from a title, letters of any language kept (Greek titles too). */
+const fileSlug = (title, fallback = 'paperdesk') => String(title || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 80) || fallback;
+function faviconOf(domain) {
+  const d = String(domain || '').replace(/^www\./i, '');
+  const letter = (d[0] || '?').toUpperCase().replace(/[&<>"']/g, '?');
+  let h = 0; for (const c of d) h = (h * 31 + c.charCodeAt(0)) | 0;
+  const fill = ['#2D55D9', '#0B7342', '#C2410C', '#7C3AED', '#C0267A', '#B7791F', '#6B665C'][Math.abs(h) % 7];
+  return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${fill}"/><text x="16" y="23" font-size="19" font-weight="700" text-anchor="middle" fill="#fff" font-family="system-ui,sans-serif">${letter}</text></svg>`);
+}
+/** Old notes (and notes from a device that has not updated yet) carry chip badges: move them onto the real fields. Safe to run again. */
+function migrateBadges(n) {
+  if (!Array.isArray(n.badges)) return;
+  const keep = [];
+  for (const b of n.badges) { if (B[b]?.kind === 'chip') setBadge(n, b, true); else keep.push(b); }
+  n.badges = keep;
+}
+
 const INKS = [['#1C1B18', 'Ink'], ['#B42318', 'Red'], ['#2D55D9', 'Blue'], ['#0B7342', 'Green'], ['#C2410C', 'Orange']];
 
 /* ------------------------------------------------------------------
@@ -64,41 +153,41 @@ const INKS = [['#1C1B18', 'Ink'], ['#B42318', 'Red'], ['#2D55D9', 'Blue'], ['#0B
    ------------------------------------------------------------------ */
 function seed() {
   const now = Date.now();
-  const n = (o) => Object.assign({ badges: [], tasks: [], meta: {}, scribbles: [], body: '', url: '', rev: 1, refreshedAt: now - 4 * 60000, createdAt: now, progress: 0.35 }, o);
+  const n = (o) => Object.assign({ badges: [], tasks: [], meta: {}, scribbles: [], body: '', url: '', createdAt: now }, o);
   return [
     {
       id: 'board_main_desk', title: 'Main desk', viewMode: 'freeform', zoom: 1, panX: 0, panY: 0, strokes: [],
       notes: [
         n({ id: 'n_welcome_text', type: 'text', title: 'PaperDesk thought-dumping board', body: 'Double-click anywhere on the paper to start writing. Move, resize, scribble or link notes — no boxes in the way. Drop a badge from the toolbar onto any note.', x: 56, y: 48, w: 280, h: 176, badges: ['star', 'pin'], scribbles: [{ color: '#B42318', width: 2.5, points: [[12, 58], [95, 56], [170, 59], [232, 55]] }] }),
-        n({ id: 'n_web_preview', type: 'webPreview', title: 'Competitor pricing & dashboard', url: 'https://news.ycombinator.com', x: 446, y: 40, w: 270, h: 240, rev: 3, badges: ['review', 'significance'] }),
-        n({ id: 'n_checklist', type: 'checklist', title: 'Launch day action items', x: 826, y: 48, w: 260, h: 212, badges: ['urgent', 'deadline'], tasks: [{ title: 'Finalize PWA manifest & offline cache', done: true }, { title: 'Verify cloud sync with Google Drive', done: true }, { title: 'Record 60s product walkthrough video', done: false }, { title: 'Send press kit email links to reviewers', done: false }] }),
-        n({ id: 'n_email_link', type: 'emailLink', title: 'Re: Seed term sheet sign-off', url: 'mailto:elena.vance@horizonventures.io?subject=Re%3A%20Seed%20Term%20Sheet', x: 1206, y: 48, w: 250, h: 176, badges: ['flag', 'followUp'], meta: { sender: 'elena.vance@horizonventures.io' } }),
-        n({ id: 'n_voice_memo', type: 'voice', title: 'Commute brainstorm', body: '“Make sure group canvases auto-update when links change…”', url: 'voice_memo_2026_10_26.m4a', x: 56, y: 340, w: 280, h: 184, badges: ['followUp'], meta: { duration: '01:42' } }),
-        n({ id: 'n_pdf_doc', type: 'pdf', title: 'Q4 architecture whitepaper', body: 'Spatial canvas & cloud sync specification', url: 'C:/Documents/Q4_Architecture_Whitepaper_v3.pdf', x: 446, y: 332, w: 270, h: 232, badges: ['verified', 'review'], meta: { pages: '18 pages', fileSize: '4.2 MB' } }),
-        n({ id: 'n_video_clip', type: 'video', title: 'UI gesture prototype demo', body: '4K 60fps capture of pinch-zoom & two-finger panning', url: 'C:/Videos/UI_Gesture_Prototype_Demo.mp4', x: 826, y: 332, w: 260, h: 248, badges: ['raise'], meta: { duration: '02:15' } }),
-        n({ id: 'n_calendar_inv', type: 'invitation', title: 'Design critique & board review', body: 'Thu 15:00–16:00 UTC · Studio Room B', url: 'https://meet.google.com/abc-defg-hij', x: 1206, y: 340, w: 250, h: 176, badges: ['circle'], meta: { rsvp: '4/5' } }),
-        n({ id: 'n_screen_clip', type: 'screenClip', title: 'Wireframe — radial capture menu', body: 'Captured with the screen snipper', url: 'clip_2026_10_26_0945.png', x: 56, y: 640, w: 280, h: 208, badges: ['star'], meta: { dimensions: '820 × 540 px' } }),
-        n({ id: 'n_audio_music', type: 'audio', title: 'Ambient focus synth loop', body: 'Lo-fi loop for deep thought-dumping sessions', url: 'C:/Music/Ambient_Focus_Synth_Loop.flac', x: 446, y: 640, w: 270, h: 150, meta: { duration: '04:12' } }),
-        n({ id: 'n_alarm_reminder', type: 'alarm', title: 'Push release candidate', body: 'Sound + push notification', x: 826, y: 640, w: 260, h: 136, badges: ['deadline', 'urgent'], meta: { alarmTime: 'Today 17:30' } }),
-        n({ id: 'n_app_shortcut', type: 'appShortcut', title: 'VS Code + image editor', body: 'Open the project workspace in your IDE', url: 'vscode://file/workspace/paperdesk_freeboard', x: 1206, y: 640, w: 250, h: 144 }),
+        n({ id: 'n_web_preview', type: 'webPreview', title: 'A web page to keep an eye on', body: 'Paste any address. Open the page from here, or show it live on the card.', url: 'https://news.ycombinator.com', x: 446, y: 40, w: 270, h: 240, badges: ['review', 'significance'] }),
+        n({ id: 'n_checklist', type: 'checklist', title: 'Launch day action items', x: 826, y: 48, w: 260, h: 212, badges: ['urgent', 'deadline'], tasks: [{ title: 'Install PaperDesk as an app', done: false }, { title: 'Drop a file onto the desk', done: false }, { title: 'Link two notes into a group', done: false }, { title: 'Try a reminder', done: false }] }),
+        n({ id: 'n_email_link', type: 'emailLink', title: 'Email to write', body: 'Add an address from the note menu; Open starts the email in your mail app.', x: 1206, y: 48, w: 250, h: 176, badges: ['flag', 'followUp'] }),
+        n({ id: 'n_voice_memo', type: 'voice', title: 'Voice memo', body: 'Press record to speak a thought; it is kept on this device.', x: 56, y: 340, w: 280, h: 184, badges: ['followUp'] }),
+        n({ id: 'n_pdf_doc', type: 'pdf', title: 'A PDF to read', body: 'Drop a PDF onto the desk and it opens right here.', x: 446, y: 332, w: 270, h: 232, badges: ['review'] }),
+        n({ id: 'n_video_clip', type: 'video', title: 'A video', body: 'Drop a video file onto the desk to play it on its card.', x: 826, y: 332, w: 260, h: 248, badges: ['raise'] }),
+        n({ id: 'n_calendar_inv', type: 'invitation', title: 'A meeting', body: 'Set the time and the meeting link from the note menu, then answer Yes, Maybe or No.', x: 1206, y: 340, w: 250, h: 176, badges: ['circle'] }),
+        n({ id: 'n_screen_clip', type: 'screenClip', title: 'Screen snip', body: 'Choose Snip again to pick a window or screen and keep the part you drag over.', x: 56, y: 640, w: 280, h: 208, badges: ['star'] }),
+        n({ id: 'n_audio_music', type: 'audio', title: 'Music or a recording', body: 'Drop an audio file onto the desk to play it here.', x: 446, y: 640, w: 270, h: 150 }),
+        n({ id: 'n_alarm_reminder', type: 'alarm', title: 'A reminder', body: 'Set a time; PaperDesk rings and shows a notification while it is open.', x: 826, y: 640, w: 260, h: 136, badges: ['deadline'], meta: { armed: false } }),
+        n({ id: 'n_app_shortcut', type: 'appShortcut', title: 'App shortcut', body: 'Give it an app address (vscode:, notion:, obsidian:, slack:) to open that app from the desk.', x: 1206, y: 640, w: 250, h: 144 }),
         n({ id: 'n_free_drawing', type: 'drawing', title: 'Mind-map sketch', body: 'Freehand sketch on the paper', x: 56, y: 920, w: 280, h: 176, scribbles: [{ color: '#2D55D9', width: 3, points: [[25, 100], [75, 70], [135, 100], [80, 135], [25, 100]] }, { color: '#B42318', width: 3, points: [[135, 100], [215, 100], [195, 82], [215, 100], [195, 118]] }] }),
-        n({ id: 'n_calendar_entry', type: 'calendar', title: 'Milestone: PWA release', body: 'All-day milestone across Engineering & Design', x: 446, y: 920, w: 270, h: 136, meta: { date: '2026-11-02' } }),
-        n({ id: 'n_bookmark_item', type: 'bookmark', title: 'Spatial interfaces & desk metaphors', body: 'Reference on spatial memory in infinite whiteboards', url: 'https://dl.acm.org/spatial-desk-interfaces', x: 826, y: 920, w: 260, h: 144 }),
-        n({ id: 'n_hyperlink', type: 'hyperlink', title: 'Flutter rendering performance guide', url: 'https://docs.flutter.dev/perf/rendering-performance', x: 1206, y: 920, w: 250, h: 144, badges: ['significance'] }),
+        n({ id: 'n_calendar_entry', type: 'calendar', title: 'A date to remember', body: 'Pick the day from the note menu; it shows in Agenda and can be saved to your calendar.', x: 446, y: 920, w: 270, h: 136 }),
+        n({ id: 'n_bookmark_item', type: 'bookmark', title: 'Desktop metaphor', body: 'Why a desk with papers on it is a good place to think', url: 'https://en.wikipedia.org/wiki/Desktop_metaphor', x: 826, y: 920, w: 260, h: 144 }),
+        n({ id: 'n_hyperlink', type: 'hyperlink', title: 'Markdown guide', body: 'Text notes and Focus mode understand Markdown', url: 'https://www.markdownguide.org/basic-syntax/', x: 1206, y: 920, w: 250, h: 144, badges: ['significance'] }),
       ],
       links: [
-        { id: 'lnk_1', src: 'n_web_preview', dst: 'n_checklist', group: 'Product Launch', label: 'blocks rollout' },
-        { id: 'lnk_2', src: 'n_checklist', dst: 'n_email_link', group: 'Product Launch', label: 'notify stakeholders' },
-        { id: 'lnk_3', src: 'n_checklist', dst: 'n_alarm_reminder', group: 'Product Launch', label: '17:30 cutoff' },
-        { id: 'lnk_4', src: 'n_voice_memo', dst: 'n_pdf_doc', group: 'Research Hub', label: 'spec reference' },
-        { id: 'lnk_5', src: 'n_pdf_doc', dst: 'n_video_clip', group: 'Research Hub', label: 'prototype demo' },
+        { id: 'lnk_1', src: 'n_web_preview', dst: 'n_checklist', group: 'Getting started', label: 'then' },
+        { id: 'lnk_2', src: 'n_checklist', dst: 'n_email_link', group: 'Getting started', label: 'tell someone' },
+        { id: 'lnk_3', src: 'n_checklist', dst: 'n_alarm_reminder', group: 'Getting started', label: 'remind me' },
+        { id: 'lnk_4', src: 'n_voice_memo', dst: 'n_pdf_doc', group: 'Reading', label: 'notes on' },
+        { id: 'lnk_5', src: 'n_pdf_doc', dst: 'n_video_clip', group: 'Reading', label: 'see also' },
       ],
     },
     {
       id: 'board_scratchpad', title: 'Side scratchpad', viewMode: 'freeform', zoom: 1, panX: 0, panY: 0, strokes: [], links: [],
       notes: [
         n({ id: 'n_scratch_1', type: 'text', title: 'Offload ideas here', body: 'Move any note between desks from its action bar, or link notes into named groups.', x: 64, y: 64, w: 300, h: 160, badges: ['pin'] }),
-        n({ id: 'n_scratch_file', type: 'fileAttachment', title: 'Financial_Model_2027.xlsx', body: 'Spreadsheet', url: 'C:/Finance/Financial_Model_2027.xlsx', x: 440, y: 64, w: 270, h: 176, badges: ['significance'], meta: { size: '1.8 MB' } }),
+        n({ id: 'n_scratch_file', type: 'fileAttachment', title: 'Any file', body: 'Drop a spreadsheet, document or any file up to 25 MB; it is kept with the desk.', x: 440, y: 64, w: 270, h: 176, badges: ['significance'] }),
         n({ id: 'n_scratch_icon', type: 'iconStamp', title: 'Breakthrough', body: 'Sticker on the paper', x: 64, y: 280, w: 220, h: 150, badges: ['star'] }),
       ],
     },
@@ -108,6 +197,90 @@ function seed() {
 /* ------------------------------------------------------------------
    State & persistence
    ------------------------------------------------------------------ */
+/* ------------------------------------------------------------------
+   normalizeBoards: the one place that makes loaded, restored, imported and synced data safe to draw.
+   Notes and desks come from files and other devices, and their values end up in HTML attributes and
+   styles: ids, colours and numbers are forced into their expected shapes, and missing lists are added,
+   so a bad file cannot inject markup or crash every redraw.
+   ------------------------------------------------------------------ */
+const SAFE_NAME = /^[A-Za-z0-9_-]{1,24}$/;
+const SAFE_HEX = /^#[0-9a-fA-F]{3,8}$/;
+function normalizeBoards(boards) {
+  const num = (v, d) => (Number.isFinite(+v) && v !== '' && v !== null && typeof v !== 'boolean' ? +v : d);
+  const safeId = (v) => String(v ?? '').replace(/[^A-Za-z0-9_:.~-]/g, '_').slice(0, 80);
+  const ink = (c) => (typeof c === 'string' && (SAFE_HEX.test(c) || SAFE_NAME.test(c)) ? c : '#1C1B18');
+  const strokes = (list) => (Array.isArray(list) ? list : []).filter((st) => st && Array.isArray(st.points)).map((st) => {
+    st.color = ink(st.color); st.width = Math.min(60, Math.max(0.5, num(st.width, 2.5)));
+    return st;
+  });
+  for (const b of boards) {
+    b.id = safeId(b.id) || uid('board');
+    if (typeof b.title !== 'string') b.title = String(b.title ?? 'Desk');
+    b.zoom = num(b.zoom, 1) || 1; b.panX = num(b.panX, 0); b.panY = num(b.panY, 0);
+    if (!Array.isArray(b.notes)) b.notes = [];
+    if (!Array.isArray(b.links)) b.links = [];
+    b.strokes = strokes(b.strokes);
+    if (b.groupInk && typeof b.groupInk === 'object' && !Array.isArray(b.groupInk)) { for (const k of Object.keys(b.groupInk)) b.groupInk[k] = strokes(b.groupInk[k]); }
+    else delete b.groupInk;
+    if (b.columns && typeof b.columns === 'object') for (const id of Object.keys(b.columns)) {
+      const c = b.columns[id];
+      if (!c || typeof c !== 'object') { delete b.columns[id]; continue; }
+      if (typeof c.color !== 'string' || !SAFE_NAME.test(c.color)) c.color = 'gray';
+    }
+    for (const n of b.notes) {
+      n.id = safeId(n.id) || uid('n');
+      for (const k of ['title', 'body', 'url']) if (typeof n[k] !== 'string') n[k] = n[k] == null ? '' : String(n[k]);
+      if (!Array.isArray(n.badges)) n.badges = [];
+      migrateBadges(n);
+      if (!Array.isArray(n.tasks)) n.tasks = [];
+      if (!n.meta || typeof n.meta !== 'object' || Array.isArray(n.meta)) n.meta = {};
+      n.scribbles = strokes(n.scribbles);
+      n.x = num(n.x, 0); n.y = num(n.y, 0); n.w = Math.max(60, num(n.w, 260)); n.h = Math.max(40, num(n.h, 150));
+      if (n.color != null && (typeof n.color !== 'string' || !SAFE_NAME.test(n.color))) delete n.color;
+      if (n.col != null && typeof n.col !== 'string') delete n.col;
+      delete n.recording; delete n.playing;   // a recording or playback never survives a reload
+    }
+    for (const l of b.links) { l.id = safeId(l.id) || uid('l'); l.src = safeId(l.src); l.dst = safeId(l.dst); }
+  }
+  return boards;
+}
+
+/* ------------------------------------------------------------------
+   Big files (pictures, PDFs, voice memos) are data URLs inside notes. Everything that copies the
+   workspace (an undo step, a save) swaps each one for a short marker and keeps a single shared copy
+   of the data: undo steps stay small and a save writes each file to the database only once.
+   ------------------------------------------------------------------ */
+const FILE_MIN = 2048, FILE_MARK = '', FILE_KEY = 'pd.file.';
+const fileIds = new Map();    // data URL -> id
+const fileData = new Map();   // id -> data URL
+const isFileData = (v) => typeof v === 'string' && v.length >= FILE_MIN && v.startsWith('data:');
+function fileIdOf(str) {
+  let id = fileIds.get(str);
+  if (!id) {
+    let h1 = 0x811c9dc5, h2 = 5381;
+    for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = (Math.imul(h2, 33) + c) | 0; }
+    id = (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36) + str.length.toString(36);
+    fileIds.set(str, id); fileData.set(id, str);
+  }
+  return id;
+}
+function fileById(id) {
+  let str = fileData.get(id);
+  if (str == null) { str = window.PDStore?.get(FILE_KEY + id); if (typeof str === 'string') { fileIds.set(str, id); fileData.set(id, str); } }
+  return typeof str === 'string' ? str : '';
+}
+/** JSON.stringify replacer: files become markers; `used` collects their ids. */
+const packFiles = (used) => (k, v) => { if (k === 'blobUrl') return undefined; if (!isFileData(v)) return v; const id = fileIdOf(v); used?.add(id); return FILE_MARK + id; };
+const unpackFiles = (k, v) => (typeof v === 'string' && v.charCodeAt(0) === 1 ? fileById(v.slice(1)) : v);
+function unpackInPlace(o) {
+  if (!o || typeof o !== 'object') return o;
+  for (const k of Object.keys(o)) { const v = o[k]; if (typeof v === 'string') { if (v.charCodeAt(0) === 1) o[k] = fileById(v.slice(1)); } else unpackInPlace(v); }
+  return o;
+}
+const snapshot = () => JSON.stringify(S.boards, packFiles());
+const persistedFiles = new Set((window.PDStore?.keys?.(FILE_KEY) || []).map((k) => k.slice(FILE_KEY.length)));
+let lastWritten = null;
+
 const STORE_KEY = 'paperdesk_workspace_v2';
 // The workspace lives in IndexedDB through PDStore (boot.js); localStorage is the fallback.
 function loadStore() {
@@ -115,21 +288,23 @@ function loadStore() {
   try { return JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch { return null; }
 }
 const stored = loadStore();
+if (stored) unpackInPlace(stored);
+if (stored?.boards) normalizeBoards(stored.boards);
+// blob: addresses die with the page that made them; the stored file data (dataUrl) is what survives a reload.
+for (const b of stored?.boards || []) for (const n of b.notes || []) if (n.meta?.blobUrl) delete n.meta.blobUrl;
 const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
 
 const S = {
-  boards: stored?.boards?.length ? stored.boards : seed(),
+  boards: stored?.boards?.length ? stored.boards : normalizeBoards(seed()),
   activeId: stored?.activeId || 'board_main_desk',
   groupViews: {},
   tool: 'select', drawMode: 'draw', ink: stored?.ink || '#B42318',
   pen: Object.assign({ kind: 'pen', shape: 'rect', size: 'm', hl: '#FFD84D', fill: false, erase: 'ink', eraseSize: 'm' }, stored?.pen || {}),
   sel: null, multi: new Set(), previewId: null, maxId: null, qlInfo: stored?.qlInfo ?? window.innerWidth >= 1100, editingId: null,
-  pendingLink: null, linkGroup: stored?.linkGroup || 'Product Launch',
+  pendingLink: null, linkGroup: stored?.linkGroup || 'Getting started',
   search: '', badgeFilter: null, typeFilter: null,
   trayOpen: false, showMap: stored?.showMap ?? true,
   theme: stored?.theme || (prefersDark ? 'dark' : 'light'),
-  cloud: stored?.cloud || 'googleDrive', autoSync: stored?.autoSync ?? true,
-  lastSync: Date.now(), syncing: false,
   undo: [], redo: [], undoKey: null, undoAt: 0,
 };
 if (!S.boards.some((b) => b.id === S.activeId) && !String(S.activeId).startsWith('group:')) S.activeId = S.boards[0].id;
@@ -146,22 +321,64 @@ const ext = {
   groupNotes: null,    // (board, notes) => [{key, title, color, notes}] to show grid/list in sections, or null
 };
 let saveTimer = 0;
-function save() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const data = {
-      boards: S.boards, activeId: S.activeId, theme: S.theme, cloud: S.cloud,
-      autoSync: S.autoSync, showMap: S.showMap, linkGroup: S.linkGroup, ink: S.ink, pen: S.pen, qlInfo: S.qlInfo,
-    };
-    if (window.PDStore) window.PDStore.set(STORE_KEY, data);
-    else {
-      try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); }
-      catch { saveFailed('This device ran out of room for notes. Recent changes are not saved here.'); }
-    }
-    window.PaperDeskApp?.onSaved?.();
-    document.dispatchEvent(new Event('pd:saved'));
-  }, 250);
+function writeNow() {
+  clearTimeout(saveTimer); saveTimer = 0;
+  const data = {
+    boards: S.boards, activeId: S.activeId, theme: S.theme, showMap: S.showMap, linkGroup: S.linkGroup, ink: S.ink, pen: S.pen, qlInfo: S.qlInfo,
+  };
+  if (window.PDStore) {
+    const used = new Set();
+    const text = JSON.stringify(data, packFiles(used));
+    if (text === lastWritten) return;          // nothing changed (a redraw that only selected or looked at something)
+    lastWritten = text;
+    // Files go to their own records, once; records nothing refers to any more are dropped. One batch, so never half-saved.
+    const newFiles = {};
+    for (const id of used) if (!persistedFiles.has(id)) { window.PDStore.set(FILE_KEY + id, fileData.get(id)); persistedFiles.add(id); newFiles[id] = fileData.get(id); }
+    for (const id of [...persistedFiles]) if (!used.has(id)) { window.PDStore.set(FILE_KEY + id, null); persistedFiles.delete(id); }
+    window.PDStore.set(STORE_KEY, JSON.parse(text));
+    tellOtherWindows(newFiles);
+  } else {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); }
+    catch { saveFailed('This device ran out of room for notes. Recent changes are not saved here.'); }
+  }
+  window.PaperDeskApp?.onSaved?.();
+  document.dispatchEvent(new Event('pd:saved'));
 }
+function save() { clearTimeout(saveTimer); saveTimer = setTimeout(writeNow, 250); }
+
+/* Two windows of the app on one device share one saved workspace. Each tells the others what it saved, and they
+   take it over, so neither overwrites the other's notes with an older copy. Zoom, the open desk, theme and tools
+   stay per window. Sync runs in one window only (sync.js), and the others follow it through this channel. */
+const winChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('paperdesk-workspace') : null;
+function tellOtherWindows(files) {
+  try { winChannel?.postMessage({ boards: snapshot(), files }); } catch { /* a closed channel: nothing to tell */ }
+}
+winChannel?.addEventListener('message', (e) => {
+  const { boards, files } = e.data || {};
+  if (typeof boards !== 'string') return;
+  for (const [id, str] of Object.entries(files || {})) {
+    if (typeof str !== 'string') continue;
+    fileIds.set(str, id); fileData.set(id, str); persistedFiles.add(id);   // the other window already stored it
+  }
+  if (boards === snapshot()) return;
+  clearTimeout(saveTimer); saveTimer = 0;
+  if (!replaceBoards(JSON.parse(boards, unpackFiles))) return;
+  S.undo = []; S.redo = [];   // older steps would undo the other window's changes
+  S.undoKey = null;
+  // What this window would write now is what is already saved: remember it, so it is not written back.
+  lastWritten = JSON.stringify({ boards: S.boards, activeId: S.activeId, theme: S.theme, showMap: S.showMap, linkGroup: S.linkGroup, ink: S.ink, pen: S.pen, qlInfo: S.qlInfo }, packFiles(new Set()));
+  renderAll();
+  // The window that syncs hears about the change as if it had saved it itself, so it is shared with other devices.
+  window.PaperDeskApp?.onSaved?.();
+  document.dispatchEvent(new Event('pd:saved'));
+});
+/** Writes pending changes now (page hidden, sync about to record its base). */
+async function flushSave() {
+  if (saveTimer) writeNow();
+  await window.PDStore?.flush?.();
+}
+addEventListener('pagehide', () => { if (saveTimer) writeNow(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && saveTimer) writeNow(); });
 
 /* A banner that stays until saving works again: losing changes silently is the worst outcome. */
 function saveFailed(msg) {
@@ -182,23 +399,37 @@ function pushUndo(key) {
   const now = Date.now();
   if (key && key === S.undoKey && now - S.undoAt < 2000) { S.undoAt = now; return; }
   S.undoKey = key || null; S.undoAt = now;
-  S.undo.push(JSON.stringify(S.boards));
+  const snap = snapshot();
+  if (snap === S.undo[S.undo.length - 1]) return;     // nothing changed since the last step
+  S.undo.push(snap);
   if (S.undo.length > 60) S.undo.shift();
   S.redo = [];
-  if (S.autoSync) S.lastSync = now;
 }
-function restore(raw) {
-  const views = Object.fromEntries(S.boards.map((b) => [b.id, b]));
-  S.boards = JSON.parse(raw);
+/**
+ * The one way to put a whole new set of desks in place (undo and redo, opening a desk file, a sync from another
+ * device). It checks and repairs the desks, keeps each desk's zoom and scroll where the same desk was open, picks a
+ * desk that exists, and forgets selections of notes that are gone. It does not draw or save: the caller does that.
+ * opts.activeId: the desk to show, when it exists. opts.keepViews (default true): keep zoom and scroll.
+ */
+function replaceBoards(boards, { activeId = null, keepViews = true } = {}) {
+  if (!Array.isArray(boards) || !boards.length) return false;
+  const views = keepViews ? Object.fromEntries(S.boards.map((b) => [b.id, b])) : {};
+  S.boards = normalizeBoards(boards);
   for (const b of S.boards) { const v = views[b.id]; if (v) { b.zoom = v.zoom; b.panX = v.panX; b.panY = v.panY; } }
+  groupCache = null;
+  if (activeId && (S.boards.some((b) => b.id === activeId) || String(activeId).startsWith('group:'))) S.activeId = activeId;
   if (!S.boards.some((b) => b.id === S.activeId) && !groupTabs().some((g) => g.id === S.activeId)) S.activeId = S.boards[0].id;
   if (S.sel && !findNote(S.sel)) S.sel = null;
   for (const id of [...S.multi]) if (!findNote(id)) S.multi.delete(id);
   if (S.multi.size < 2) S.multi.clear();
   if (S.previewId && !findNote(S.previewId)) S.previewId = null;
+  if (S.maxId && !findNote(S.maxId)) S.maxId = null;
+  if (S.editingId && !findNote(S.editingId)) S.editingId = null;
+  return true;
 }
-function undo() { if (!S.undo.length) return; S.redo.push(JSON.stringify(S.boards)); restore(S.undo.pop()); S.undoKey = null; renderAll(); }
-function redo() { if (!S.redo.length) return; S.undo.push(JSON.stringify(S.boards)); restore(S.redo.pop()); S.undoKey = null; renderAll(); }
+function restore(raw) { replaceBoards(JSON.parse(raw, unpackFiles)); }
+function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); S.undoKey = null; renderAll(); }
+function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); restore(S.redo.pop()); S.undoKey = null; renderAll(); }
 
 /* ------------------------------------------------------------------
    Model helpers
@@ -208,14 +439,19 @@ function groupNames() {
   for (const b of S.boards) for (const l of b.links) if (l.group && l.group.trim()) set.add(l.group.trim());
   return [...set];
 }
-const groupIndex = (name) => Math.max(0, groupNames().indexOf((name || '').trim()));
+// A group's colour comes from its name, so it does not change when another group is added or removed.
+const groupIndex = (name) => { let h = 0; for (const c of (name || '').trim().toLowerCase()) h = (Math.imul(h, 31) + c.codePointAt(0)) | 0; return Math.abs(h); };
 const gVars = (name) => { const i = groupIndex(name) % 6; return `--gc: var(--g${i}); --gsoft: var(--g${i}-soft);`; };
 const gColor = (name) => `var(--g${groupIndex(name) % 6})`;
 
+let groupCache = null;
+/** Group canvases: every note joined by links of one group name, from any desk. Cached until the current task ends. */
 function groupTabs() {
+  if (groupCache) return groupCache;
   const map = new Map();
+  const byId = {};
+  for (const b of S.boards) for (const n of b.notes) byId[n.id] = n;
   for (const b of S.boards) {
-    const byId = Object.fromEntries(b.notes.map((n) => [n.id, n]));
     for (const l of b.links) {
       const g = (l.group || '').trim();
       if (!g) continue;
@@ -226,11 +462,21 @@ function groupTabs() {
       e.notes.set(s.id, s); e.notes.set(d.id, d); e.links.push(l); e.desks.add(b.title);
     }
   }
-  return [...map.entries()].map(([name, e]) => {
+  groupCache = [...map.entries()].map(([name, e]) => {
     const id = 'group:' + name;
     const v = S.groupViews[id] || (S.groupViews[id] = { zoom: 1, panX: 0, panY: 0, fresh: true });
-    return { id, title: name, isGroup: true, groupName: name, notes: [...e.notes.values()], links: e.links, desks: [...e.desks], viewMode: v.viewMode || 'freeform', strokes: v.strokes || (v.strokes = []), view: v };
+    const notes = [...e.notes.values()];
+    // Ink drawn on a group canvas is kept on the desk of the group's first note (board.groupInk[name]),
+    // so it is saved, synced and undone like any other ink.
+    const home = () => ownerBoard(notes[0]?.id) || S.boards[0];
+    return {
+      id, title: name, isGroup: true, groupName: name, notes, links: e.links, desks: [...e.desks], viewMode: v.viewMode || 'freeform', view: v,
+      get strokes() { return home().groupInk?.[name] || []; },
+      set strokes(list) { const h = home(); h.groupInk = h.groupInk || {}; if (Array.isArray(list)) h.groupInk[name] = list; else delete h.groupInk[name]; },
+    };
   });
+  queueMicrotask(() => { groupCache = null; });
+  return groupCache;
 }
 function activeBoard() {
   if (String(S.activeId).startsWith('group:')) {
@@ -241,31 +487,40 @@ function activeBoard() {
   return S.boards.find((b) => b.id === S.activeId) || S.boards[0];
 }
 const viewOf = (board) => (board.isGroup ? board.view : board);
-const homeBoard = () => { const b = activeBoard(); return b.isGroup ? S.boards[0] : b; };
+// On a group canvas a new note goes on the same desk as the group's first note, so the link that ties it in can find both ends.
+const homeBoard = () => { const b = activeBoard(); return b.isGroup ? (ownerBoard(b.notes[0]?.id) || S.boards[0]) : b; };
 function findNote(id) { for (const b of S.boards) { const n = b.notes.find((x) => x.id === id); if (n) return n; } return null; }
 function ownerBoard(id) { return S.boards.find((b) => b.notes.some((n) => n.id === id)); }
 function linksFor(id) { const out = []; for (const b of S.boards) for (const l of b.links) if (l.src === id || l.dst === id) out.push(l); return out; }
 function visibleNotes(board = activeBoard()) {
   const sp = ext.parseSearch ? ext.parseSearch(S.search) : null; const q = (sp ? sp.text : S.search).trim().toLowerCase();
   return board.notes.filter((n) => {
-    if (S.badgeFilter && !n.badges.includes(S.badgeFilter)) return false;
+    if (S.badgeFilter && !hasBadge(n, S.badgeFilter)) return false;
     if (S.typeFilter && n.type !== S.typeFilter) return false;
     if (sp && sp.test && !sp.test(n, board)) return false;
     for (const f of ext.filters) if (f(n, board) === false) return false;
     if (!q) return true;
-    return [n.title, n.body, TYPES[n.type]?.label || '', ...n.tasks.map((t) => t.title), ...n.badges.map((b) => B[b]?.label || ''), ...ext.searchText.map((f) => f(n) || '')].join(' ').toLowerCase().includes(q);
+    return [n.title, n.body, TYPES[n.type]?.label || '', ...n.tasks.map((t) => t.title), ...badgesOf(n).map((b) => B[b]?.label || ''), ...ext.searchText.map((f) => f(n) || '')].join(' ').toLowerCase().includes(q);
   });
 }
 
-function addNote(o, { edit = false } = {}) {
-  pushUndo();
-  const board = homeBoard();
-  const c = viewCenter();
-  const note = Object.assign({
+/**
+ * The one shape of a new note: every field a note needs, with o on top. It is not placed on any desk.
+ * Without x/y it sits at the middle of the view. Used by addNote, Kanban cards, task cards and the importer.
+ */
+function newNote(o = {}) {
+  const c = (o.x == null || o.y == null) ? viewCenter() : { x: 0, y: 0 };
+  return Object.assign({
     id: uid('n'), type: 'text', title: '', body: '', url: '', badges: [], tasks: [], meta: {}, scribbles: [],
-    x: Math.round(c.x - 130), y: Math.round(c.y - 80), w: 260, h: 150, rev: 1, refreshedAt: Date.now(), createdAt: Date.now(), progress: 0,
+    x: Math.round(c.x - 130), y: Math.round(c.y - 80), w: 260, h: 150, createdAt: Date.now(),
   }, o);
+}
+function addNote(o, { edit = false, undo = true } = {}) {
+  if (undo) pushUndo();
+  const board = homeBoard();
+  const note = newNote(o);
   note.x = Math.round(note.x); note.y = Math.round(note.y);
+  migrateBadges(note);
   Object.assign(note, freeSpot(board.notes, note));
   board.notes.push(note);
   for (const f of ext.noteAdded) f(note, board);
@@ -296,6 +551,37 @@ function freeSpot(notes, { x, y, w, h }) {
   return { x, y };
 }
 
+/**
+ * Moves a note to another desk. Its links stay (a link may join notes on two desks, and group canvases show them
+ * together), its Kanban column goes with it when the other desk has one of the same name, and it lands where it
+ * overlaps nothing.
+ */
+function moveNoteToDesk(n, dest) {
+  const owner = ownerBoard(n.id);
+  if (!owner || !dest || owner === dest) return;
+  pushUndo();
+  owner.notes = owner.notes.filter((x) => x.id !== n.id);
+  window.PDColumns?.carryColumn?.(owner, dest, n);
+  // Landing in the other desk's Done column ticks the note (setColumn does that; the column stays as carried).
+  const carried = window.PDColumns?.colOf?.(dest, n);
+  if (carried) window.PaperDeskColumns?.setColumn?.(n, carried, null, { board: dest, quiet: true });
+  Object.assign(n, freeSpot(dest.notes, n));
+  dest.notes.push(n);
+  S.sel = null; S.multi.clear();
+  renderAll();
+  toast(`Moved to ${dest.title}`, true);
+}
+/**
+ * The usual order for a change made by any module: one undo step, the change, one redraw (which also saves).
+ * opts.key merges quick repeats (typing) into one undo step; opts.undo = false for a change that is not undone;
+ * opts.render = false when the caller redraws itself, then it is only saved. Returns what fn returned.
+ */
+function change(fn, { key, undo = true, render = true, preview = true } = {}) {
+  if (undo) pushUndo(key);
+  const out = fn();
+  if (render) renderAll({ preview }); else save();
+  return out;
+}
 function deleteNote(id) {
   pushUndo();
   for (const b of S.boards) { b.notes = b.notes.filter((n) => n.id !== id); b.links = b.links.filter((l) => l.src !== id && l.dst !== id); }
@@ -316,10 +602,11 @@ function deleteNotes(ids) {
 }
 function toggleBadge(id, badge, force) {
   const n = findNote(id); if (!n) return;
-  const has = n.badges.includes(badge);
+  const has = hasBadge(n, badge);
   if (force === true && has) return;
   pushUndo();
-  n.badges = has ? n.badges.filter((b) => b !== badge) : [...n.badges, badge];
+  setBadge(n, badge, !has);
+  if (badge === 'verified') window.PaperDeskColumns?.syncDone?.(n);
   renderAll();
 }
 function createLink(src, dst, group, label = '') {
@@ -354,8 +641,10 @@ const fileName = (u) => (u || '').split(/[\\/]/).pop();
    ------------------------------------------------------------------ */
 function renderAll({ preview = true } = {}) {
   document.documentElement.dataset.theme = S.theme;
+  try { localStorage.setItem('pd.theme', S.theme); } catch { /* storage blocked */ }   // read by index.html before the first paint
   renderTopbar();
   renderGroupBar();
+  for (const b of S.boards) for (const n of b.notes) reconcileDue(n);
   renderMain();
   renderRail();
   if (preview) renderViewers();
@@ -429,7 +718,7 @@ function renderMain() {
 function noteContext(n) {
   switch (n.type) {
     case 'checklist': return n.tasks.length ? `${tasksDone(n)}/${n.tasks.length}` : '';
-    case 'webPreview': return `v${n.rev || 1} · ${shortAgo(n.refreshedAt || Date.now())}`;
+    case 'webPreview': return n.meta.liveIframe ? 'Live' : '';
     case 'voice': case 'audio': case 'video': return n.meta.duration || '';
     case 'pdf': return n.meta.pages || '';
     case 'fileAttachment': return n.meta.size || n.meta.fileSize || '';
@@ -440,7 +729,7 @@ function noteContext(n) {
 const WAVE = [.22, .36, .57, .43, .71, .86, .5, .29, .64, .93, .71, .43, .29, .57, .79, 1, .64, .36, .22, .43, .64, .86, .57, .36, .5, .71, .43, .29, .22, .36];
 function waveHtml(n) {
   const count = Math.max(10, Math.floor((n.w - 24 - 42) / 5));
-  const played = Math.round(count * (n.playing ? Math.max(n.progress, 0.35) : n.progress || 0.35));
+  const played = Math.round(count * (n.progress || 0));
   return Array.from({ length: count }, (_, i) => `<i class="${i < played ? 'on' : ''}" style="height:${Math.max(3, Math.round(28 * WAVE[i % WAVE.length]))}px"></i>`).join('');
 }
 function chipHtml(id, extra = '') { const b = B[id]; return `<span class="chip t-${b.tone} ${extra}">${icon(b.icon, 's12')}${esc(b.label)}</span>`; }
@@ -495,10 +784,10 @@ function noteHtml(n) {
   const editing = S.editingId === n.id;
   const pinned = n.badges.includes('pin');
   const cls = ['note', (S.sel === n.id || S.multi.has(n.id)) ? 'selected' : '', editing ? 'editing' : '', S.pendingLink === n.id ? 'link-source' : ''].join(' ');
-  const chips = n.badges.filter((b) => B[b]?.kind === 'chip');
+  const chips = chipsOf(n);
   const ctx = noteContext(n);
-  const label = `${t.label}: ${n.title || 'Untitled'}${n.badges.length ? '. Badges: ' + n.badges.map((b) => B[b]?.label).join(', ') : ''}`;
-  const meta = `<div class="meta">${icon(t.icon, 's14')}<span class="type">${t.label}</span>${editing ? '<span>Esc to finish</span>' : `${ctx ? `<span class="ctx">${esc(ctx)}</span>` : ''}${n.type === 'webPreview' ? `<button class="mini" data-refresh aria-label="Refresh snapshot" title="Refresh snapshot">${icon('refresh', 's14')}</button>` : ''}<button class="mini max" data-max aria-label="Expand to canvas" title="Expand to canvas (F)">${icon('expand', 's14')}</button>${n.badges.includes('star') ? `<span class="star" title="Starred">${icon('star', 'fill s14')}</span>` : ''}${pinned ? `<span title="Pinned — position locked">${icon('pin', 's14')}</span>` : ''}${pinned ? '' : `<span class="grip">${icon('grip', 's14')}</span>`}`}</div>`;
+  const label = `${t.label}: ${n.title || 'Untitled'}${badgesOf(n).length ? '. Badges: ' + badgesOf(n).map((b) => B[b]?.label).join(', ') : ''}`;
+  const meta = `<div class="meta">${icon(t.icon, 's14')}<span class="type">${t.label}</span>${editing ? '<span>Esc to finish</span>' : `${ctx ? `<span class="ctx">${esc(ctx)}</span>` : ''}${n.type === 'webPreview' ? `<button class="mini" data-refresh aria-label="Reload the live page" title="Reload the live page">${icon('refresh', 's14')}</button>` : ''}<button class="mini max" data-max aria-label="Expand to canvas" title="Expand to canvas (F)">${icon('expand', 's14')}</button>${n.badges.includes('star') ? `<span class="star" title="Starred">${icon('star', 'fill s14')}</span>` : ''}${pinned ? `<span title="Pinned — position locked">${icon('pin', 's14')}</span>` : ''}${pinned ? '' : `<span class="grip">${icon('grip', 's14')}</span>`}`}</div>`;
   const inner = editing
     ? `${meta}<input class="edit-title" value="${esc(n.title)}" placeholder="Title" aria-label="Title"/><textarea class="edit-body" placeholder="Write anything…" aria-label="Note text">${esc(n.body)}</textarea>`
     : `${meta}<div class="title ${n.title ? '' : 'empty'}">${esc(n.title || 'Untitled')}</div><div class="content">${typeBody(n)}</div>${chips.length ? `<div class="badges">${chips.map((c) => chipHtml(c)).join('')}</div>` : ''}`;
@@ -634,6 +923,17 @@ function renderInk() {
   $('#ink-top').innerHTML = inkLayer(board.strokes || []) + (live.ink ? inkSvg(live.ink) : '');
 }
 
+/**
+ * fn, run at most once per screen frame however often it is asked for. Pointer moves arrive faster than the
+ * screen draws (up to 4 per frame on a fast mouse), so moving the minimap, the links and the note bar is batched.
+ */
+function perFrame(fn) {
+  let id = 0;
+  return () => { if (!id) id = requestAnimationFrame(() => { id = 0; fn(); }); };
+}
+const overviewSoon = perFrame(() => drawOverview());
+const linksSoon = perFrame(() => { renderLinks(); positionNoteBar(); });
+const inkSoon = perFrame(() => renderInk());
 function applyTransform() {
   const v = viewOf(activeBoard());
   const vp = $('#viewport');
@@ -643,16 +943,50 @@ function applyTransform() {
   vp.style.setProperty('--bgy', v.panY + 'px');
   $('#zoom-pct').textContent = Math.round(v.zoom * 100) + '%';
   positionNoteBar();
-  drawOverview();
+  overviewSoon();
 }
 
+/**
+ * Draws the notes, touching only those whose HTML changed: an unchanged note keeps its element, so a PDF or web
+ * frame does not reload and a playing video keeps playing. A note that holds the keyboard focus (someone is typing
+ * in it) is not replaced either; it is redrawn on the next draw after the focus leaves.
+ */
+function patchNotes(container, notes) {
+  const old = new Map();
+  for (const el of container.children) if (el.dataset?.id) old.set(el.dataset.id, el);
+  const tpl = document.createElement('template');
+  let prev = null;
+  for (const n of notes) {
+    const html = noteHtml(n);
+    let el = old.get(n.id);
+    old.delete(n.id);
+    if (!el || el._pdHtml !== html) {
+      if (el && el.contains(document.activeElement) && document.activeElement.matches('input, textarea, select, [contenteditable="true"]')) {
+        el._pdHtml = null;   // stale: redraw once the person is done typing
+        el.style.left = n.x + 'px'; el.style.top = n.y + 'px'; el.style.width = n.w + 'px'; el.style.height = n.h + 'px';
+      } else {
+        tpl.innerHTML = html.trim();
+        const fresh = tpl.content.firstElementChild;
+        fresh._pdHtml = html;
+        if (el) el.replaceWith(fresh);
+        el = fresh;
+      }
+    }
+    const want = prev ? prev.nextElementSibling : container.firstElementChild;
+    if (want !== el) container.insertBefore(el, want);
+    prev = el;
+  }
+  for (const el of old.values()) el.remove();
+  // Anything else in the container (left over from an older draw) goes too.
+  for (const el of [...container.children]) if (!el.dataset?.id) el.remove();
+}
 function renderCanvas() {
   for (const f of ext.beforeCanvas) f(activeBoard());
   const board = activeBoard();
   const notes = visibleNotes(board);
   const vp = $('#viewport');
   vp.className = 'tool-' + (S.tool === 'draw' ? S.drawMode : S.tool);
-  $('#notes').innerHTML = notes.map(noteHtml).join('');
+  patchNotes($('#notes'), notes);
   renderLinks();
   renderInk();
   applyTransform();
@@ -751,7 +1085,10 @@ function renderRail() {
   $('#ink-sizes').innerHTML = dots('size', P.size, [4, 7, 11]);
   $('#erase-sizes').innerHTML = dots('esize', P.eraseSize, [5, 9, 14]);
   const pal = P.kind === 'hl' ? HL_INKS : INKS, cur = P.kind === 'hl' ? P.hl : S.ink;
-  $('#swatches').innerHTML = pal.map(([c, name]) => `<button class="swatch" data-ink="${c}" aria-label="${name}" title="${name}" aria-pressed="${cur === c}" style="--c:${S.theme === 'dark' && c === '#1C1B18' ? 'var(--ink)' : c}"><i></i></button>`).join('');
+  // "Ink" is drawn in the colour that reads on the desk (dark on wood, light on chalk...), so the swatch shows that colour.
+  const deskInk = getComputedStyle($('#viewport')).getPropertyValue('--desk-ink').trim();
+  const shown = (c) => (c !== '#1C1B18' ? c : deskInk || (S.theme === 'dark' ? 'var(--ink)' : c));
+  $('#swatches').innerHTML = pal.map(([c, name]) => `<button class="swatch" data-ink="${c}" aria-label="${name}" title="${name}" aria-pressed="${cur === c}" style="--c:${shown(c)}"><i></i></button>`).join('');
   $('#clear-ink').disabled = !(activeBoard().strokes || []).length;
   const tray = $('#badge-tray');
   tray.classList.toggle('show', S.trayOpen);
@@ -760,7 +1097,7 @@ function renderRail() {
     $('#badge-hint').textContent = sel ? `Tap to toggle on “${sel.title || 'Untitled'}”, or drag onto any note` : 'Drag onto a note · tap to filter the desk';
     $('#clear-filter').style.display = S.badgeFilter && !sel ? '' : 'none';
     $('#badge-chips').innerHTML = BADGES.map((b) => {
-      const on = sel ? sel.badges.includes(b.id) : S.badgeFilter === b.id;
+      const on = sel ? hasBadge(sel, b.id) : S.badgeFilter === b.id;
       return `<button class="chip lg t-${b.tone} ${on ? 'on' : ''}" draggable="true" data-badge="${b.id}" title="${esc(b.desc)}" aria-pressed="${on}">${icon(b.icon, 's14')}${b.label}</button>`;
     }).join('');
   }
@@ -795,7 +1132,7 @@ function renderStructured() {
     ${ext.structuredHead.map((f) => f(board) || '').join('')}
     <span class="count">${notes.length} ${notes.length === 1 ? 'note' : 'notes'}</span></div>`;
   let body;
-  const chips = (n) => n.badges.filter((b) => B[b]?.kind === 'chip').map((c) => chipHtml(c)).join('');
+  const chips = (n) => chipsOf(n, { card: true }).map((c) => chipHtml(c)).join('');
   // Grouped (by column or tag, from kanban.js): one section per group, each drawn the same way.
   const groups = ext.groupNotes ? ext.groupNotes(board, notes) : null;
   if (groups && notes.length) {
@@ -811,7 +1148,7 @@ function renderStructuredBody(notes) {
   const mode = board.viewMode;
   const grid = viewGroup(mode) === 'grid';
   let body;
-  const chips = (n) => n.badges.filter((b) => B[b]?.kind === 'chip').map((c) => chipHtml(c)).join('');
+  const chips = (n) => chipsOf(n, { card: true }).map((c) => chipHtml(c)).join('');
   if (!notes.length) body = `<p class="muted" style="text-align:center;padding:48px 0">No notes match the current search or filter.</p>`;
   else if (grid) {
     const cls = mode === 'gallery' ? 'gallery' : mode === 'asymmetricalGrid' ? 'mosaic' : '';
@@ -839,7 +1176,7 @@ function waveBars(n, count) {
   let s = 7; for (const c of n.id) s = (s * 31 + c.charCodeAt(0)) >>> 0;
   return Array.from({ length: count }, () => { s = (s * 1103515245 + 12345) >>> 0; return 0.22 + (((s >>> 8) % 1000) / 1000) * 0.78; });
 }
-const pad2 = (x) => String(x).padStart(2, '0');
+const pad2 = window.PDPlanCore.pad2;   // dates have one home: plan-core.js
 
 /** The big, type-specific content area shared by Quick Look and the expanded view. */
 function viewerStage(n, lg) {
@@ -857,7 +1194,7 @@ function viewerStage(n, lg) {
       html = `<div class="vid"><button class="big" data-v="play" aria-label="${n.playing ? 'Pause' : 'Play'}">${icon(n.playing ? 'pause' : 'play', 'fill')}</button>
         ${m.duration ? `<span class="dur mono">${esc(m.duration)}</span>` : ''}<div class="scrub"><i style="width:${Math.round((n.progress || 0) * 100)}%"></i></div></div>${notes('Description')}`; break;
     case 'voice': case 'audio': {
-      const bars = waveBars(n, lg ? 72 : 56); const played = Math.round(bars.length * (n.playing ? Math.max(n.progress || 0, 0.35) : n.progress || 0));
+      const bars = waveBars(n, lg ? 72 : 56); const played = Math.round(bars.length * (n.progress || 0));
       html = `<div class="aud"><button class="play" data-v="play" aria-label="${n.playing ? 'Pause' : 'Play'}">${icon(n.playing ? 'pause' : 'play', 'fill')}</button>
         <div class="wave" aria-hidden="true">${bars.map((h, i) => `<i class="${i < played ? 'on' : ''}" style="height:${Math.round(h * 100)}%"></i>`).join('')}</div>
         ${m.duration ? `<span class="mono dur">${esc(m.duration)}</span>` : ''}</div>${notes(n.type === 'voice' ? 'Transcript' : 'Notes', n.type === 'voice' ? 'Add a transcript…' : 'Add notes…')}`; break;
@@ -865,7 +1202,7 @@ function viewerStage(n, lg) {
     case 'webPreview':
       html = `<div class="browser"><div class="chrome"><i></i><i></i><i></i><span class="url mono">${esc(n.url || host(n.body) || 'about:blank')}</span></div>
         <div class="page"><span class="bar h"></span><span class="bar"></span><span class="bar"></span><span class="bar" style="width:72%"></span><div class="cells"><i></i><i></i><i></i></div></div></div>
-        <div class="row" style="justify-content:space-between"><span class="muted" style="font-size:12.5px">Snapshot v${n.rev || 1} · ${timeAgo(n.refreshedAt || Date.now())}</span><button class="btn ghost" data-v="refresh">${icon('refresh', 's16')}Refresh snapshot</button></div>${notes()}`; break;
+        <div class="row" style="justify-content:space-between"><span class="muted monoline" style="font-size:12.5px">${esc(host(n.url).split('/')[0])}</span><button class="btn ghost" data-v="refresh">${icon('refresh', 's16')}${n.meta?.liveIframe ? 'Reload page' : 'Show live page'}</button></div>${notes()}`; break;
     case 'screenClip':
       html = `<div class="clipimg">${icon('image')}${m.dimensions ? `<span class="mono">${esc(m.dimensions)}</span>` : ''}</div>${notes()}`; break;
     case 'drawing':
@@ -910,10 +1247,11 @@ function viewerInfo(n) {
   const t = TYPES[n.type] || TYPES.text;
   const links = linksFor(n.id); const isFile = FILE_TYPES.has(n.type);
   const created = new Date(n.createdAt || Date.now());
-  const extraMeta = Object.entries(n.meta || {}).filter(([k]) => !['snapshotStatus'].includes(k));
+  // Only short readable values: meta also holds file data, flags and objects that are not for display.
+  const extraMeta = Object.entries(n.meta || {}).filter(([k, v]) => !['snapshotStatus', 'blobUrl'].includes(k) && (typeof v === 'number' || (typeof v === 'string' && v.length <= 80 && !v.startsWith('data:'))));
   return `<div class="pv-actions"><button class="btn primary" data-v="open">${icon('external', 's16')}<span>Open in ${t.app}</span></button>${n.url ? `<button class="btn" data-v="copy">${isFile ? 'Copy path' : 'Copy link'}</button>` : ''}</div>
     <section><div class="sec-h">Badges<button class="btn ghost" data-v="badge-menu" style="height:30px">Add</button></div>
-      ${n.badges.length ? `<div class="chips-row">${BADGES.filter((b) => n.badges.includes(b.id)).map((b) => `<span class="chip lg t-${b.tone}">${icon(b.icon, 's14')}${b.label}<button class="x" data-unbadge="${b.id}" aria-label="Remove ${b.label}">${icon('x', 's12')}</button></span>`).join('')}</div>` : '<p class="muted" style="margin:0">No badges yet.</p>'}</section>
+      ${badgesOf(n).length ? `<div class="chips-row">${BADGES.filter((b) => hasBadge(n, b.id)).map((b) => `<span class="chip lg t-${b.tone}">${icon(b.icon, 's14')}${b.label}<button class="x" data-unbadge="${b.id}" aria-label="Remove ${b.label}">${icon('x', 's12')}</button></span>`).join('')}</div>` : '<p class="muted" style="margin:0">No badges yet.</p>'}</section>
     <section><div class="sec-h">Links</div>${links.length ? `<div class="links">${links.map((l) => { const out = l.src === n.id; const o = findNote(out ? l.dst : l.src); return `<button class="linkrow" data-editlink="${l.id}">${icon(out ? 'arrow-r' : 'arrow-l', 's16')}<span class="grow"><b>${esc(o?.title || 'Untitled')}</b>${l.label ? `<small>${esc(l.label)}</small>` : ''}</span><span class="gname" style="font-size:12px"><span class="gdot" style="--gc:${gColor(l.group)}"></span>${esc(l.group)}</span></button>`; }).join('')}</div>` : '<p class="muted" style="margin:0">Not linked yet. Use the link button on the note to connect it.</p>'}</section>
     <section><div class="sec-h">Details</div>
       <input class="field mono" data-vf="url" value="${esc(n.url)}" placeholder="${isFile ? 'File path' : 'Link'}" aria-label="${isFile ? 'File path' : 'Link'}"/>
@@ -939,7 +1277,7 @@ function qlHtml(n) {
 
 function maxHtml(n) {
   const t = TYPES[n.type] || TYPES.text; const compact = isPhone();
-  const chips = n.badges.filter((b) => B[b]?.kind === 'chip').slice(0, 3);
+  const chips = chipsOf(n).slice(0, 3);
   return `<div class="mv-inner"><header class="mv-head">
       <button class="btn ghost back" data-v="restore" aria-label="Back to desk" title="Back to the desk (Esc)">${icon('collapse', 's18')}<span>${compact ? 'Back' : 'Back to desk'}</span></button>
       <div class="vdiv" style="height:24px"></div>
@@ -986,45 +1324,131 @@ function renderViewers() {
    Toast, menus, dialogs
    ------------------------------------------------------------------ */
 let toastTimer = 0;
+/**
+ * A short message at the bottom. undoable: true shows Undo for the last change to the notes; a function shows Undo
+ * that calls it instead (for things that are not notes, such as a deleted saved view).
+ */
+let toastUndo = null;
 function toast(msg, undoable = false) {
   const t = $('#toast');
   $('#toast-msg').textContent = msg;
   $('#toast-act').hidden = !undoable;
+  toastUndo = typeof undoable === 'function' ? undoable : null;
   t.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
 let menuClose = null;
+/**
+ * The one menu of the app (button menus, right-click menus, phone sheets).
+ * anchor: the button it opens from, or a point { x, y } (right-click).
+ * items: { label, icon, hint, checked, disabled, danger, action } | { sub: [items] } | { sep: true } | { lbl | sec | head: 'text' }.
+ * Keyboard: arrows move, Home/End, Enter/Space choose, Right opens a submenu, Left or Esc goes back, Esc closes.
+ * Items act on click, so scrolling a long sheet on a phone picks nothing. While a menu is open no other shortcut runs.
+ */
 function showMenu(anchor, items) {
-  const m = $('#menu');
-  m.innerHTML = items.map((it, i) => it.sep ? '<div class="sep"></div>' : it.lbl ? `<div class="lbl">${esc(it.lbl)}</div>` :
-    `<button role="${it.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}" data-i="${i}" ${it.checked !== undefined ? `aria-checked="${it.checked}"` : ''} ${it.disabled ? 'disabled style="opacity:.5"' : ''}>${it.icon ? icon(it.icon, 's16') : ''}<span>${esc(it.label)}</span>${it.hint ? `<span class="mono" style="margin-left:auto;font-size:11px;color:var(--ink-3)">${esc(it.hint)}</span>` : ''}</button>`).join('');
-  m.classList.add('show');
-  const r = anchor.getBoundingClientRect();
-  const mw = m.offsetWidth, mh = m.offsetHeight;
-  m.style.left = clamp(r.left, 8, innerWidth - mw - 8) + 'px';
-  m.style.top = (r.bottom + 6 + mh > innerHeight ? Math.max(8, r.top - mh - 6) : r.bottom + 6) + 'px';
-  const first = m.querySelector('button:not([disabled])'); first?.focus();
-  const onClick = (e) => {
-    const b = e.target.closest('button[data-i]');
-    if (b && m.contains(b)) { const it = items[+b.dataset.i]; close(); it.action?.(); return; }
-    if (!m.contains(e.target)) close();
-  };
-  const onKey = (e) => {
-    const btns = $$('button:not([disabled])', m); const i = btns.indexOf(document.activeElement);
-    if (e.key === 'Escape') { e.preventDefault(); close(); anchor.focus(); }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); btns[(i + 1) % btns.length]?.focus(); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); btns[(i - 1 + btns.length) % btns.length]?.focus(); }
-  };
-  function close() { m.classList.remove('show'); document.removeEventListener('pointerdown', onClick, true); document.removeEventListener('keydown', onKey, true); menuClose = null; }
   menuClose?.();
-  setTimeout(() => { document.addEventListener('pointerdown', onClick, true); document.addEventListener('keydown', onKey, true); });
+  const m = $('#menu');
+  let sub = $('#menu-sub');
+  if (!sub) { sub = document.createElement('div'); sub.id = 'menu-sub'; sub.className = 'menu sub'; sub.setAttribute('role', 'menu'); m.after(sub); }
+  const opener = anchor instanceof Element ? anchor : document.activeElement;
+  let stack = [];   // on a phone a submenu replaces the list, with a Back row
+
+  const rows = (list, scope) => list.map((it, i) => {
+    if (it.sep) return '<div class="sep" role="separator"></div>';
+    const text = it.lbl || it.sec || it.head;
+    if (text) return `<div class="lbl">${it.head && it.icon ? icon(it.icon, 's14') : ''}${esc(text)}</div>`;
+    const hasSub = Array.isArray(it.sub) && it.sub.length > 0;
+    const role = it.checked === undefined ? 'menuitem' : 'menuitemcheckbox';
+    return `<button type="button" role="${role}" data-i="${scope}:${i}" ${it.checked !== undefined ? `aria-checked="${!!it.checked}"` : ''} ${hasSub ? 'aria-haspopup="menu" aria-expanded="false"' : ''} ${it.disabled ? 'disabled' : ''} class="${it.danger ? 'danger' : ''}">${it.icon ? icon(it.icon, 's16') : '<span class="i s16"></span>'}<span class="grow">${esc(it.label)}</span>${it.hint ? `<span class="mono hint">${esc(it.hint)}</span>` : ''}${hasSub ? icon('chev-r', 's14') : ''}</button>`;
+  }).join('');
+  const listOf = (scope) => (scope === 'sub' ? sub._items : m._items);
+  const place = (el, x, y, below) => {
+    el.style.maxHeight = (innerHeight - 16) + 'px'; el.style.overflowY = 'auto';
+    el.style.left = '0px'; el.style.top = '0px';
+    const w = el.offsetWidth, h = el.offsetHeight;
+    el.style.left = clamp(x, 8, Math.max(8, innerWidth - w - 8)) + 'px';
+    el.style.top = (below != null && y + h > innerHeight - 8 ? Math.max(8, below - h - 6) : clamp(y, 8, Math.max(8, innerHeight - h - 8))) + 'px';
+  };
+  const focusFirst = (el) => el.querySelector('button:not([disabled])')?.focus();
+  function fill(list) {
+    m._items = list;
+    m.innerHTML = (stack.length ? `<button type="button" role="menuitem" data-back>${icon('back', 's16')}<span class="grow">Back</span></button><div class="sep"></div>` : '') + rows(list, 'main');
+  }
+  function closeSub() { sub.classList.remove('show'); sub._items = null; $$('[aria-expanded="true"]', m).forEach((b) => b.setAttribute('aria-expanded', 'false')); }
+  function openSub(btn, list, focus) {
+    if (isPhone()) { stack.push(m._items); fill(list); focusFirst(m); return; }
+    closeSub();
+    sub._items = list; sub.innerHTML = rows(list, 'sub');
+    btn.setAttribute('aria-expanded', 'true');
+    sub.classList.add('show');
+    const r = btn.getBoundingClientRect();
+    const right = r.right + 4 + sub.offsetWidth <= innerWidth - 8;
+    place(sub, right ? r.right + 4 : r.left - sub.offsetWidth - 4, r.top - 6);
+    if (focus) focusFirst(sub);
+  }
+  const onClick = (e) => {
+    if (e.target.closest('[data-back]')) { fill(stack.pop() || []); focusFirst(m); return; }
+    const b = e.target.closest('button[data-i]'); if (!b || b.disabled) return;
+    const [scope, i] = b.dataset.i.split(':'); const it = listOf(scope)?.[+i]; if (!it) return;
+    if (it.sub) { openSub(b, it.sub, e.detail === 0); return; }
+    close(); it.action?.();
+  };
+  const onHover = (e) => {
+    if (e.pointerType === 'touch' || isPhone()) return;
+    const b = e.target.closest('button[data-i]'); if (!b || !m.contains(b)) return;
+    const it = m._items?.[+b.dataset.i.split(':')[1]];
+    if (it?.sub) { if (b.getAttribute('aria-expanded') !== 'true') openSub(b, it.sub, false); } else closeSub();
+  };
+  const onOutside = (e) => { if (!m.contains(e.target) && !sub.contains(e.target)) close(false); };
+  const onKey = (e) => {
+    const inSub = sub.contains(document.activeElement);
+    const panel = inSub ? sub : m;
+    const btns = $$('button:not([disabled])', panel); const i = btns.indexOf(document.activeElement);
+    const k = e.key;
+    if (k === 'Escape' || (k === 'ArrowLeft' && (inSub || stack.length))) {
+      e.preventDefault(); e.stopPropagation();
+      if (inSub) { const parent = $('[aria-expanded="true"]', m); closeSub(); parent?.focus(); }
+      else if (stack.length) { fill(stack.pop()); focusFirst(m); }
+      else close();
+    } else if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); btns[(i + (k === 'ArrowDown' ? 1 : -1) + btns.length) % btns.length]?.focus(); }
+    else if (k === 'Home' || k === 'End') { e.preventDefault(); e.stopPropagation(); btns[k === 'Home' ? 0 : btns.length - 1]?.focus(); }
+    else if (k === 'ArrowRight' && !inSub) {
+      const b = document.activeElement; const it = b?.dataset?.i && m._items?.[+b.dataset.i.split(':')[1]];
+      if (it?.sub) { e.preventDefault(); e.stopPropagation(); openSub(b, it.sub, true); }
+    } else if (k === 'Tab') { e.preventDefault(); close(); }
+    else if (k !== 'Enter' && k !== ' ') e.stopPropagation();   // Delete, letters: never reach the desk behind the menu
+  };
+  function close(refocus = true) {
+    m.classList.remove('show'); closeSub(); m._items = null;
+    m.removeEventListener('click', onClick); sub.removeEventListener('click', onClick); m.removeEventListener('pointerover', onHover);
+    document.removeEventListener('pointerdown', onOutside, true); document.removeEventListener('keydown', onKey, true);
+    menuClose = null;
+    if (refocus && opener?.isConnected) opener.focus({ preventScroll: true });
+  }
+  fill(items);
+  m.classList.add('show');
+  // A top-bar button hidden on a phone (its entry is in the More menu): open from the More button instead.
+  let at = anchor;
+  if (at instanceof Element && !at.getClientRects().length) { const more = $('#more-phone'); at = more?.getClientRects().length ? more : null; }
+  if (at instanceof Element) { const r = at.getBoundingClientRect(); place(m, r.left, r.bottom + 6, r.top); }
+  else place(m, at?.x ?? innerWidth / 2, at?.y ?? innerHeight / 2);
+  focusFirst(m);
+  m.addEventListener('click', onClick); sub.addEventListener('click', onClick); m.addEventListener('pointerover', onHover);
+  setTimeout(() => { document.addEventListener('pointerdown', onOutside, true); document.addEventListener('keydown', onKey, true); });
   menuClose = close;
 }
+const closeMenu = () => menuClose?.(false);
+const menuOpen = () => !!menuClose;
 
 function openDialog(html, mount) {
-  const d = $('#dlg');
+  // Every dialog gets a fresh element: listeners that a caller adds in `mount` must not pile up on the next one.
+  let d = $('#dlg');
+  if (d.open) d.close('cancel');
+  const fresh = d.cloneNode(false);
+  fresh.removeAttribute('open'); fresh.className = '';
+  d.replaceWith(fresh); d = fresh;
   d.innerHTML = `<form method="dialog" class="dlg">${html}</form>`;
   d.returnValue = '';
   // Enter in a one-line field presses the primary button (the browser would press the first one: Cancel).
@@ -1033,6 +1457,11 @@ function openDialog(html, mount) {
     const primary = d.querySelector('.actions .btn.primary[value]');
     if (primary) { e.preventDefault(); d.close(primary.value); }
   };
+  // `closed` resolves with the button value when the dialog closes; `signal` aborts then, so a caller can add
+  // listeners elsewhere (document, window) with { signal: d.signal } and they go away with the dialog.
+  const ac = new AbortController();
+  d.signal = ac.signal;
+  d.closed = new Promise((resolve) => d.addEventListener('close', () => { ac.abort(); resolve(d.returnValue); }, { once: true }));
   d.showModal();
   mount?.(d);
   d.querySelector('[autofocus]')?.focus();
@@ -1091,11 +1520,34 @@ async function newDesk() {
   const b = { id: uid('board'), title: name || `Desk ${S.boards.length + 1}`, viewMode: 'freeform', zoom: 1, panX: 0, panY: 0, strokes: [], notes: [], links: [] };
   S.boards.push(b); S.activeId = b.id; S.sel = null; S.multi.clear(); renderAll();
 }
+/** Deletes a desk after asking: every note on it goes, on every synced device. Undo works until the app is reloaded. */
+async function closeDesk(id) {
+  const b = S.boards.find((x) => x.id === id);
+  if (!b || S.boards.length < 2) return;
+  const n = b.notes.length;
+  if (!(await confirmDialog(`Delete “${b.title}”?`, n ? `Its ${n} note${n === 1 ? '' : 's'} will be deleted too, on every device you sync with.` : 'This desk is empty.', 'Delete desk', true))) return;
+  pushUndo(); S.boards = S.boards.filter((x) => x.id !== id);
+  if (S.activeId === id) S.activeId = S.boards[0].id;
+  S.sel = null; S.multi.clear(); renderAll(); toast('Desk deleted', true);
+}
+/** A copy of a desk with its own note and link ids, so the two desks never share notes after a sync. */
+function duplicateDesk(id) {
+  const b = S.boards.find((x) => x.id === id); if (!b) return null;
+  pushUndo();
+  const copy = JSON.parse(JSON.stringify(b));
+  const map = new Map();
+  for (const n of copy.notes) { const nid = uid('n'); map.set(n.id, nid); n.id = nid; }
+  copy.links = (copy.links || []).filter((l) => map.has(l.src) && map.has(l.dst)).map((l) => ({ ...l, id: uid('lnk'), src: map.get(l.src), dst: map.get(l.dst) }));
+  copy.id = uid('board'); copy.title = b.title + ' (copy)';
+  S.boards.push(copy); toast('Desk duplicated', true);
+  return copy;
+}
 async function deskMenu(btn, id) {
   const b = S.boards.find((x) => x.id === id); if (!b) return;
   showMenu(btn, [
     { label: 'Rename desk', icon: 'type', action: async () => { const v = await promptText('Rename desk', 'Desk name', b.title, 'Rename'); if (v) { pushUndo(); b.title = v; renderAll(); } } },
-    { label: 'Close desk', icon: 'x', disabled: S.boards.length < 2, action: () => { pushUndo(); S.boards = S.boards.filter((x) => x.id !== id); if (S.activeId === id) S.activeId = S.boards[0].id; renderAll(); toast('Desk closed', true); } },
+    { label: 'Duplicate desk', icon: 'copy', action: () => { const c = duplicateDesk(id); if (c) { S.activeId = c.id; renderAll(); } } },
+    { label: 'Delete desk…', icon: 'trash', danger: true, disabled: S.boards.length < 2, action: () => closeDesk(id) },
   ]);
 }
 function deskSheet() {
@@ -1109,35 +1561,24 @@ function deskSheet() {
   return d;
 }
 let installPrompt = null;
-function syncDialog() {
-  const d = openDialog(`<h2>Sync & backup</h2><p>Pick where your desks are saved so you can continue on another device.</p>
-    <div class="links">${PROVIDERS.map((p) => `<label class="provider"><input type="radio" name="prov" value="${p.id}" ${S.cloud === p.id ? 'checked' : ''}/><span class="grow"><b>${p.name}</b><small>${esc(p.hint)}</small></span></label>`).join('')}</div>
-    <label class="switch" style="flex-direction:row;font-size:14px;color:var(--ink)"><span>Save every change automatically<br/><small class="muted" id="last-sync">Last synced ${timeAgo(S.lastSync)}</small></span><input type="checkbox" name="auto" ${S.autoSync ? 'checked' : ''}/></label>
-    <details><summary style="cursor:pointer;font-weight:600;padding:6px 0">Backup as JSON</summary>
-      <textarea class="field mono" name="json" rows="6" style="margin-top:8px">${esc(JSON.stringify({ app: 'PaperDesk', version: 2, boards: S.boards }, null, 2))}</textarea>
-      <div class="chips-row" style="margin-top:8px"><button type="button" class="btn ghost" data-copy>${icon('copy', 's16')}Copy</button><button type="button" class="btn ghost" data-dl>${icon('download', 's16')}Download</button><button type="button" class="btn ghost" data-restore>Restore from this JSON</button></div></details>
-    ${installPrompt ? `<button type="button" class="btn" data-install>${icon('download', 's16')}Install PaperDesk as an app</button>` : ''}
-    <div class="actions"><button class="btn" value="cancel">Done</button><button type="button" class="btn primary" data-sync>Sync now</button></div>`, (dl) => {
-    dl.querySelectorAll('[name=prov]').forEach((r) => r.addEventListener('change', () => { S.cloud = r.value; save(); }));
-    dl.querySelector('[name=auto]').addEventListener('change', (e) => { S.autoSync = e.target.checked; save(); });
-    const json = () => dl.querySelector('[name=json]').value;
-    dl.querySelector('[data-copy]').addEventListener('click', async () => { try { await navigator.clipboard.writeText(json()); toast('Backup copied'); } catch { toast('Copy failed — select the text and copy it'); } });
-    dl.querySelector('[data-dl]').addEventListener('click', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([json()], { type: 'application/json' })); a.download = 'paperdesk-backup.json'; a.click(); URL.revokeObjectURL(a.href); });
-    dl.querySelector('[data-restore]').addEventListener('click', () => {
-      try { const data = JSON.parse(json()); if (!Array.isArray(data.boards) || !data.boards.length) throw 0; pushUndo(); S.boards = data.boards; S.activeId = S.boards[0].id; S.sel = null; S.previewId = null; dl.close(); renderAll(); toast('Desks restored from backup', true); }
-      catch { toast('That backup could not be read'); }
-    });
-    dl.querySelector('[data-install]')?.addEventListener('click', async () => { installPrompt.prompt(); installPrompt = null; dl.close(); });
-    dl.querySelector('[data-sync]').addEventListener('click', () => {
-      S.syncing = true; renderTopbar(); dl.querySelector('#last-sync').textContent = 'Syncing…';
-      setTimeout(() => { S.syncing = false; S.lastSync = Date.now(); renderTopbar(); const p = PROVIDERS.find((x) => x.id === S.cloud); toast(`Synced to ${p.name}`); if (dl.open) dl.querySelector('#last-sync').textContent = 'Last synced just now'; }, 450);
-    });
-  });
+/** The Sync dialog is drawn by sync.js (it replaces this through setHooks). */
+function syncDialog() { toast('Sync is loading…'); }
+/** Plays or pauses a note's recording (freeboard_features.js owns the audio player). */
+function playNote(n) {
+  const F = window.PaperDeskFeatures;
+  if (F?.togglePlayMedia) F.togglePlayMedia(n);
+  else toast('Playback is still loading');
 }
-
+/** Web previews have no stored snapshot: this shows the live page, or reloads it when it is already shown. */
+function reloadPreview(n) {
+  n.meta = n.meta || {};
+  if (!n.meta.liveIframe) { pushUndo(); n.meta.liveIframe = true; renderAll(); toast('Showing the live page'); return; }
+  for (const f of $$('iframe')) if (f.closest(`[data-id="${CSS.escape(n.id)}"], #ql, #maxview`)) { const src = f.src; f.src = 'about:blank'; f.src = src; }
+  toast('Page reloaded');
+}
 function openNative(n) {
   const u = n.url || '';
-  if (/^(https?:|mailto:)/.test(u)) { window.open(u, '_blank', 'noopener'); return; }
+  if (/^(https?:|mailto:|notion:|obsidian:|vscode:)/i.test(u)) { window.open(u, '_blank', 'noopener'); return; }
   if (u) { navigator.clipboard?.writeText(u).then(() => toast(`Path copied — open it in your ${TYPES[n.type].app.toLowerCase()}`), () => toast(u)); return; }
   navigator.clipboard?.writeText(`${n.title}\n${n.body}`).then(() => toast('Note text copied'), () => {});
 }
@@ -1163,8 +1604,6 @@ function placeText(raw) {
   $('#palette').close();
 }
 function capture(kind) {
-  const at = PAL.at ? { x: PAL.at.x, y: PAL.at.y } : {};
-  const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   if (kind === 'paste') {
     const go = (t) => { if (t && t.trim()) placeText(t); else toast('The clipboard is empty'); };
     if (PAL.clip) go(PAL.clip);
@@ -1172,8 +1611,15 @@ function capture(kind) {
     else { $('#palette').close(); toast(`Press ${MOD}V on the desk to paste`); }
     return;
   }
-  if (kind === 'snip') addNote({ type: 'screenClip', title: `Screen clip ${time}`, body: 'Captured with the screen snipper', url: `snip_${Date.now()}.png`, w: 280, h: 210, meta: { dimensions: '1280 × 720 px' }, ...at });
-  if (kind === 'voice') addNote({ type: 'voice', title: `Voice memo ${time}`, body: 'Transcript will appear here.', url: `voice_${Date.now()}.m4a`, w: 280, h: 170, meta: { duration: '00:00' }, ...at });
+  // Snip and Voice are real tools in freeboard_features.js: the snipper captures the screen, a voice note records.
+  if (kind === 'snip' || kind === 'voice') {
+    $('#palette').close();
+    const F = window.PaperDeskFeatures;
+    if (!F?.createNoteOnCanvas) { toast('Still loading, try again in a moment'); return; }
+    const n = F.createNoteOnCanvas(kind === 'snip' ? 'screenClip' : 'voice', PAL.at || null);
+    if (kind === 'voice' && n) F.toggleVoiceRecording?.(n);
+    return;
+  }
   if (kind === 'file') { pickFiles(); return; }
   $('#palette').close();
 }
@@ -1378,8 +1824,7 @@ vpEl.addEventListener('pointerdown', (e) => {
     eraseAt(gesture, w);
   } else if (handle && noteEl) {
     const n = findNote(noteEl.dataset.id);
-    pushUndo();
-    gesture = { kind: 'resize', note: n, h: handle.dataset.h, sx: w.x, sy: w.y, o: { x: n.x, y: n.y, w: n.w, h: n.h } };
+    gesture = { kind: 'resize', note: n, h: handle.dataset.h, sx: w.x, sy: w.y, o: { x: n.x, y: n.y, w: n.w, h: n.h }, moved: false };
   } else if (noteEl && S.tool !== 'pan') {
     const id = noteEl.dataset.id; const n = findNote(id);
     if (S.tool === 'link') {
@@ -1451,19 +1896,20 @@ vpEl.addEventListener('pointermove', (e) => {
       m.n.x = m.ox + dx; m.n.y = m.oy + dy;
       const el = $(`.note[data-id="${m.n.id}"]`); if (el) { el.style.left = m.n.x + 'px'; el.style.top = m.n.y + 'px'; el.classList.add('dragging'); }
     }
-    renderLinks(); drawOverview();
+    linksSoon(); overviewSoon();
   } else if (gesture.kind === 'resize') {
     const w = toWorld(e.clientX, e.clientY); const n = gesture.note, o = gesture.o, dx = w.x - gesture.sx, dy = w.y - gesture.sy;
+    if (!gesture.moved) { if (Math.hypot(dx, dy) * v.zoom < 3) return; pushUndo(); gesture.moved = true; }
     if (gesture.h.includes('r')) n.w = clamp(o.w + dx, 160, 900); else { n.w = clamp(o.w - dx, 160, 900); n.x = o.x + o.w - n.w; }
     if (gesture.h.includes('b')) n.h = clamp(o.h + dy, 96, 750); else { n.h = clamp(o.h - dy, 96, 750); n.y = o.y + o.h - n.h; }
     const el = $(`.note[data-id="${n.id}"]`); if (el) Object.assign(el.style, { left: n.x + 'px', top: n.y + 'px', width: n.w + 'px', height: n.h + 'px' });
-    renderLinks(); positionNoteBar();
+    linksSoon();
   } else if (gesture.kind === 'ink') {
     const g = gesture, w = toWorld(e.clientX, e.clientY), p = [w.x - g.o.x, w.y - g.o.y], st = g.stroke;
     if (st.kind === 'shape') st.points = shapePoints(st.shape, g.start, p, e.shiftKey, st.width);
     else if (e.shiftKey) st.points = [g.start, p];
     else st.points.push(p);
-    if (!g.note) { renderInk(); return; }
+    if (!g.note) { inkSoon(); return; }
     const el = $(`.note[data-id="${g.note.id}"]`); if (!el) return;
     let svg = $('.scribbles.live', el);
     if (!svg) { el.insertAdjacentHTML('beforeend', `<svg class="scribbles live" width="${g.note.w}" height="${g.note.h}"></svg>`); svg = $('.scribbles.live', el); }
@@ -1529,13 +1975,14 @@ function endPointer(e) {
       // Snap the group as a whole so the notes keep their spacing.
       const anchor = g.group.find((m) => !m.pinned);
       if (anchor) { const ddx = snap(anchor.n.x) - anchor.n.x, ddy = snap(anchor.n.y) - anchor.n.y; for (const m of g.group) if (!m.pinned) { m.n.x += ddx; m.n.y += ddy; } }
-      for (const f of ext.notesDropped) f(g.group.filter((m) => !m.pinned).map((m) => m.n), activeBoard());
+      for (const f of ext.notesDropped) f(g.group.filter((m) => !m.pinned).map((m) => m.n), activeBoard(), { kind: 'move' });
       renderAll({ preview: false });
     }
     else if (g.collapse) select(g.note.id);
   } else if (g.kind === 'resize') {
+    if (!g.moved) return;
     Object.assign(g.note, { x: snap(g.note.x), y: snap(g.note.y), w: snap(g.note.w), h: snap(g.note.h) });
-    for (const f of ext.notesDropped) f([g.note], activeBoard());
+    for (const f of ext.notesDropped) f([g.note], activeBoard(), { kind: 'resize' });
     renderAll({ preview: false });
   } else if (g.kind === 'ink') {
     const st = g.stroke, xs = st.points.map((q) => q[0]), ys = st.points.map((q) => q[1]);
@@ -1594,8 +2041,8 @@ vpEl.addEventListener('click', (e) => {
   const pill = e.target.closest('.link-pill'); if (pill) { editLinkDialog(pill.dataset.link); return; }
   const noteEl = e.target.closest('.note'); if (!noteEl) return;
   const n = findNote(noteEl.dataset.id);
-  if (e.target.closest('[data-play]')) { n.playing = !n.playing; if (n.playing) n.progress = ((n.progress || 0.35) + 0.18) % 1; renderAll(); }
-  else if (e.target.closest('[data-refresh]')) { pushUndo(); n.rev = (n.rev || 1) + 1; n.refreshedAt = Date.now(); renderAll(); toast(`Snapshot refreshed (v${n.rev})`); }
+  if (e.target.closest('[data-play]')) playNote(n);
+  else if (e.target.closest('[data-refresh]')) reloadPreview(n);
   else if (e.target.closest('[data-launch]')) openNative(n);
   else if (e.target.closest('[data-max]')) maximize(n.id);
 });
@@ -1618,7 +2065,8 @@ vpEl.addEventListener('keydown', (e) => {
       pushUndo('nudge_' + n.id); const step = e.shiftKey ? 40 : 8;
       n.x = n.x + (e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0);
       n.y = n.y + (e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0);
-      renderCanvas(); $(`.note[data-id="${n.id}"]`)?.focus();
+      for (const f of ext.notesDropped) f([n], activeBoard(), { kind: 'nudge' });
+      renderCanvas(); save(); $(`.note[data-id="${n.id}"]`)?.focus();
     }
   }
 });
@@ -1802,16 +2250,25 @@ $('#view-toggle-phone').addEventListener('click', () => setViewGroup(activeBoard
 $('#more-phone').addEventListener('click', (e) => {
   const b = activeBoard();
   showMenu(e.currentTarget, [
+    // the view buttons are hidden on small screens
+    b.viewMode === 'kanban' ? { label: 'Canvas view', icon: 'canvas', action: () => setViewGroup('canvas') } : { label: 'Kanban board', icon: 'kanban', action: () => setViewGroup('kanban') },
     ...(b.viewMode === 'freeform' && !b.isGroup ? [{ label: b.tidy ? 'Undo tidy' : 'Tidy up', icon: 'tidy', action: toggleTidy }] : []),
     { label: 'Redo', icon: 'redo', disabled: !S.redo.length, action: redo },
     { label: 'Grid view', icon: 'grid', action: () => setViewGroup('grid') },
-    { label: S.syncing ? 'Syncing…' : 'Sync and backup', icon: 'cloud', action: syncDialog },
+    // top-bar buttons that do not fit on a phone (added by look.js, savedviews.js and fences.js)
+    ...[['look-btn', 'Look', 'palette'], ['views-btn', 'Saved views', 'layers'], ['fence-btn', 'Frames', 'fence']]
+      .filter(([id]) => $('#' + id)).map(([id, label, ic]) => ({ label, icon: ic, action: () => $('#' + id).click() })),
+    { label: 'Sync and backup', icon: 'cloud', action: syncDialog },
     { label: S.theme === 'dark' ? 'Warm paper theme' : 'Dark slate theme', icon: S.theme === 'dark' ? 'sun' : 'moon', action: () => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; renderAll({ preview: false }); } },
     ...(installPrompt ? [{ label: 'Install app', icon: 'download', action: () => { installPrompt.prompt(); installPrompt = null; } }] : []),
   ]);
 });
 const searchBox = $('#search-box'), searchInput = $('#search');
-searchInput.addEventListener('input', () => { S.search = searchInput.value; S.sel = null; S.multi.clear(); renderMain(); });
+// Typing in Quick Look redraws the canvas behind it at most once a frame.
+let redrawFrame = 0;
+function redrawSoon() { if (!redrawFrame) redrawFrame = requestAnimationFrame(() => { redrawFrame = 0; renderTopbar(); renderMain(); }); }
+let searchTimer = 0;
+searchInput.addEventListener('input', () => { S.search = searchInput.value; S.sel = null; S.multi.clear(); clearTimeout(searchTimer); searchTimer = setTimeout(renderMain, 120); });
 searchBox.addEventListener('click', () => { searchBox.classList.add('open'); searchInput.focus(); });
 searchInput.addEventListener('blur', () => { if (!searchInput.value) searchBox.classList.remove('open'); });
 searchInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') { searchInput.value = ''; S.search = ''; renderMain(); searchInput.blur(); } });
@@ -1821,7 +2278,10 @@ $('#group-rename').addEventListener('click', async () => {
   const v = await promptText('Rename group', 'Group name', b.groupName, 'Rename');
   if (!v || v === b.groupName) return;
   pushUndo();
-  for (const d of S.boards) for (const l of d.links) if (l.group === b.groupName) l.group = v;
+  for (const d of S.boards) {
+    for (const l of d.links) if ((l.group || '').trim() === b.groupName) l.group = v;
+    if (d.groupInk?.[b.groupName]) { d.groupInk[v] = d.groupInk[b.groupName]; delete d.groupInk[b.groupName]; }
+  }
   if (S.linkGroup === b.groupName) S.linkGroup = v;
   S.groupViews['group:' + v] = S.groupViews[b.id];
   S.activeId = 'group:' + v; renderAll();
@@ -1830,7 +2290,7 @@ $('#group-ungroup').addEventListener('click', async () => {
   const b = activeBoard(); if (!b.isGroup) return;
   if (!(await confirmDialog(`Ungroup “${b.groupName}”?`, 'The links stay on their desks, but this group canvas tab goes away.', 'Ungroup', true))) return;
   pushUndo();
-  for (const d of S.boards) for (const l of d.links) if (l.group === b.groupName) l.group = '';
+  for (const d of S.boards) for (const l of d.links) if ((l.group || '').trim() === b.groupName) l.group = '';
   S.activeId = S.boards[0].id; renderAll(); toast('Group removed', true);
 });
 
@@ -1846,14 +2306,11 @@ $('#note-bar').addEventListener('click', (e) => {
   else if (act === 'send') window.PaperDeskSend?.open('note', n.id);
   else if (act === 'ai') window.PaperDeskAI?.noteMenu(n, b);
   else if (act === 'look') window.PaperDeskLook?.open('sel');
-  else if (act === 'badges') showMenu(b, BADGES.map((x) => ({ label: x.label, icon: x.icon, checked: n.badges.includes(x.id), action: () => toggleBadge(n.id, x.id) })));
+  else if (act === 'badges') showMenu(b, BADGES.map((x) => ({ label: x.label, icon: x.icon, checked: hasBadge(n, x.id), action: () => toggleBadge(n.id, x.id) })));
   else if (act === 'move') {
     const owner = ownerBoard(n.id);
     const dests = S.boards.filter((d) => d !== owner);
-    showMenu(b, dests.length ? dests.map((d) => ({ label: d.title, hint: String(d.notes.length), action: () => {
-      pushUndo(); owner.notes = owner.notes.filter((x) => x.id !== n.id); owner.links = owner.links.filter((l) => l.src !== n.id && l.dst !== n.id); d.notes.push(n);
-      S.sel = null; renderAll(); toast(`Moved to ${d.title}`, true);
-    } })) : [{ label: 'No other desks yet', disabled: true }, { sep: true }, { label: 'New desk…', icon: 'plus', action: newDesk }]);
+    showMenu(b, dests.length ? dests.map((d) => ({ label: d.title, hint: String(d.notes.length), action: () => moveNoteToDesk(n, d) })) : [{ label: 'No other desks yet', disabled: true }, { sep: true }, { label: 'New desk…', icon: 'plus', action: newDesk }]);
   } else if (act === 'more') {
     showMenu(b, [
       ...(n.type === 'text' || n.type === 'drawing' ? [{ label: 'Edit text', icon: 'type', hint: 'Enter', action: () => startEdit(n.id) }] : []),
@@ -1884,7 +2341,7 @@ $('#draw-tray').addEventListener('click', (e) => {
     else if (d.size) P.size = d.size; else if (d.esize) P.eraseSize = d.esize; else if (d.erase) P.erase = d.erase;
     renderRail(); save(); return;
   }
-  if (e.target.closest('#clear-ink')) { pushUndo(); activeBoard().strokes = []; renderInk(); renderRail(); toast('Ink cleared', true); }
+  if (e.target.closest('#clear-ink')) { pushUndo(); activeBoard().strokes = []; renderInk(); renderRail(); save(); toast('Ink cleared', true); }
 });
 $('#badge-chips').addEventListener('click', (e) => {
   const c = e.target.closest('[data-badge]'); if (!c) return;
@@ -1948,9 +2405,9 @@ for (const root of [$('#ql'), $('#maxview')]) {
       case 'ql': openPreview(n.id); break;
       case 'open': openNative(n); break;
       case 'copy': navigator.clipboard?.writeText(n.url).then(() => toast('Copied to clipboard')); break;
-      case 'play': n.playing = !n.playing; if (n.playing) n.progress = ((n.progress || 0.35) + 0.18) % 1; renderAll(); break;
-      case 'refresh': pushUndo(); n.rev = (n.rev || 1) + 1; n.refreshedAt = Date.now(); renderAll(); toast(`Snapshot refreshed (v${n.rev})`); break;
-      case 'badge-menu': showMenu(b, BADGES.map((x) => ({ label: x.label, icon: x.icon, checked: n.badges.includes(x.id), action: () => toggleBadge(n.id, x.id) }))); break;
+      case 'play': playNote(n); break;
+      case 'refresh': reloadPreview(n); break;
+      case 'badge-menu': showMenu(b, BADGES.map((x) => ({ label: x.label, icon: x.icon, checked: hasBadge(n, x.id), action: () => toggleBadge(n.id, x.id) }))); break;
       case 'delete': deleteNote(n.id); break;
     }
   });
@@ -1960,7 +2417,7 @@ for (const root of [$('#ql'), $('#maxview')]) {
     if (f === 'title') n.title = e.target.value;
     if (f === 'body') n.body = e.target.value;
     if (f === 'url') n.url = e.target.value.trim();
-    renderTopbar(); renderMain(); save();
+    redrawSoon(); save();
   });
   root.addEventListener('change', (e) => {
     const n = noteOf(); const cb = e.target.closest('[data-vtask]'); if (!n || !cb) return;
@@ -1974,13 +2431,24 @@ for (const root of [$('#ql'), $('#maxview')]) {
   });
 }
 $('#ql-backdrop').addEventListener('click', () => closePreview());
-$('#toast-act').addEventListener('click', () => { undo(); $('#toast').classList.remove('show'); });
+$('#toast-act').addEventListener('click', () => { const f = toastUndo; toastUndo = null; $('#toast').classList.remove('show'); if (f) f(); else undo(); });
 
 // Keyboard shortcuts
 const typing = () => { const a = document.activeElement; return a && (a.matches('input, textarea, select, [contenteditable="true"]')); };
+/**
+ * The key a shortcut means, by its place on the keyboard (e.code), so shortcuts work the same with a Greek or any
+ * other layout: KeyZ is 'z', Digit0 is '0', Equal is '=', Minus is '-'. Other keys fall back to e.key.
+ */
+const CODE_KEYS = { Equal: '=', Minus: '-', NumpadAdd: '+', NumpadSubtract: '-', Numpad0: '0' };
+function keyOf(e) {
+  const c = e.code || '';
+  if (/^Key[A-Z]$/.test(c)) return c.slice(3).toLowerCase();
+  if (/^Digit[0-9]$/.test(c)) return c.slice(5);
+  return CODE_KEYS[c] || (e.key || '').toLowerCase();
+}
 document.addEventListener('keydown', (e) => {
-  if ($$('dialog').some((d) => d.open) || $('#menu').classList.contains('show')) return;
-  const mod = e.ctrlKey || e.metaKey; const k = e.key.toLowerCase();
+  if ($$('dialog').some((d) => d.open) || menuOpen()) return;
+  const mod = e.ctrlKey || e.metaKey; const k = keyOf(e);
   // Quick Look owns the keyboard while it is open.
   if (S.previewId) {
     if (e.key === 'Tab') { trapTab(e, $('#ql')); return; }
@@ -2058,22 +2526,22 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); inst
 
 window.PaperDeskApp = {
   $, $$, esc, icon, MOD, uid, clamp, isPhone,
-  TYPES, COMMON_TYPES, URL_TYPES, FILE_TYPES, BADGES, B, PROVIDERS, INKS,
+  TYPES, COMMON_TYPES, URL_TYPES, FILE_TYPES, BADGES, B, INKS,
   S, VIEW, PAL, live, vpEl,
-  save, pushUndo, undo, redo,
+  save, flushSave, pushUndo, undo, redo,
   groupNames, groupIndex, gVars, gColor, groupTabs,
   activeBoard, viewOf, homeBoard, findNote, ownerBoard, linksFor, visibleNotes,
-  addNote, freeSpot, deleteNote, toggleBadge, createLink, viewCenter,
+  keyOf, replaceBoards, newNote, change, perFrame, overviewSoon, addNote, freeSpot, deleteNote, moveNoteToDesk, reloadPreview, playNote, toggleBadge, createLink, viewCenter,
   shortAgo, timeAgo, host, emailOf, nameFromEmail, initials, fileName, pathOf,
   renderAll, renderTopbar, renderGroupBar, renderMain, renderCanvas, renderLinks, renderInk, inkSvg, inkLayer, showMenu,
   applyTransform, positionNoteBar, drawOverview, renderRail, renderStructured, renderViewers,
   toWorld, zoomAt, animateView, fitTo, reveal, zoomStep, resetZoom,
   select, setSelection, selectedIds, deleteNotes, commitEdit, startEdit, switchTo, setTool, setViewGroup,
   openPreview, closePreview, stepPreview, maximize, restoreMax, toggleTidy,
-  toast, showMenu, openDialog, promptText, confirmDialog,
-  linkDialog, editLinkDialog, newDesk, deskMenu, deskSheet,
+  toast, showMenu, closeMenu, menuOpen, openDialog, promptText, confirmDialog, closeDesk, duplicateDesk, normalizeBoards,
+  linkDialog, editLinkDialog, newDesk, deskMenu, deskSheet, faviconOf, safeUrl, fileSlug, hasBadge, badgesOf, chipsOf, plainTags, setBadge, BADGE_TAGS, TAG_BADGES,
   ext, subtitle, chipHtml, typeBodyOf: (n) => typeBody(n), noteContext,
-  addFilesNow: (files, at) => addFiles(files, at), viewerInfoNow: () => viewerInfo,
+  addFilesNow: (files, at) => addFiles(files, at), pickFiles: () => pickFiles(), viewerInfoNow: () => viewerInfo,
   getInstallPrompt: () => installPrompt,
   setInstallPrompt: (v) => { installPrompt = v; },
   orig: { typeBody, noteHtml, viewerStage, viewerInfo, openNative, openPalette, syncDialog, addFiles, pickFiles, renderStructured },

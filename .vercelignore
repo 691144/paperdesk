@@ -1,0 +1,14 @@
+# Vercel serves web/ (vercel.json); the build step runs the tests, so tests/ and tools/ are uploaded too.
+_archive_flutter/
+_backup_before_redesign/
+*.zip
+*.lnk
+*.bat
+*.ps1
+*.vbs
+.claude/
+.github/
+REVIEW.md
+.env*
+.vercel/
+docs/

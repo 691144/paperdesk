@@ -68,7 +68,7 @@
 #ai-status i { position: absolute; left: 0; bottom: 0; height: 3px; width: var(--p, 0%); background: var(--accent); transition: width .2s; }
 
 /* 3D viewer */
-.ai-3d-stage { flex: 1 1 auto; min-height: 160px; height: 62vh; background: #F4F1EA; touch-action: none; }
+.ai-3d-stage { flex: 1 1 auto; min-height: 160px; height: 62vh; background: #F4F1EA; background: var(--surface-2, #F4F1EA); touch-action: none; }
 .ai-3d-stage canvas { display: block; width: 100%; height: 100%; }
 
 @media (max-width: 560px) {
@@ -80,3 +80,17 @@
 .ai-src h3 { flex: 1 0 100%; margin: 0 0 2px; }
 .ai-src .btn { height: auto; min-height: 32px; padding: 4px 10px; text-align: left; }
 .ai-src .btn small { color: var(--ink-3); margin-left: 4px; }
+/* What was sent to a cloud model, for checking. */
+.ai-sent { margin-top: 8px; font-size: 12px; color: var(--ink-3); }
+.ai-sent summary { cursor: pointer; padding: 2px 0; }
+.ai-sent pre { margin: 6px 0 0; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 11.5px; line-height: 1.5; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); }
+/* Plan… : one list of the planning actions for a note. */
+.ai-plan { display: flex; flex-direction: column; gap: 6px; }
+.ai-plan-item { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; }
+.ai-plan-item:hover, .ai-plan-item:focus-visible { background: var(--surface-2); }
+.ai-plan-item > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ai-plan-item small { color: var(--ink-3); font-size: 12px; }
+/* A download in progress, with its Cancel button. */
+.ai-prog-line { display: flex; align-items: center; gap: 8px; }
+.ai-prog-line .ai-phase { flex: 1 1 auto; min-width: 0; }
+.ai-prog-line .btn { height: 26px; padding: 0 10px; font-size: 12px; }

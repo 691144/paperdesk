@@ -1,9 +1,12 @@
 /* PaperDesk Markdown — turns note text into safe HTML for cards and Quick Look.
  *
- * Supported: # headings (as h3–h5), **bold**, *italic*, ~~strike~~, `code`, fenced ``` code,
- * - and 1. lists, - [ ] / - [x] checkboxes, > quotes, ---, [text](https://…) links, and [[Note title]] links.
+ * Supported: # headings (as h3–h5), **bold**, *italic*, ~~strike~~, `code`, fenced ``` code (also inside lists),
+ * - and 1. lists (nested by indenting; a numbered list starts at its first number), - [ ] / - [x] checkboxes,
+ * > quotes (consecutive lines make one quote, and may hold lists), ---, [text](https://…) links,
+ * bare https:// addresses, and [[Note title]] links. Tables are not supported yet.
  * Everything is escaped first; the only HTML that comes out is the tags above. Links accept only
- * http, https and mailto. Tables are not supported yet.
+ * http, https and mailto. Code, links and addresses are set aside before emphasis is applied, so
+ * a * or ` inside a [[title]] or an address is left alone.
  *
  * No DOM code here, so it runs in the browser and in Node tests alike.
  */
@@ -18,68 +21,117 @@
   const UNESC = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ESC[c]);
   const unesc = (s) => String(s).replace(/&(amp|lt|gt|quot|#39);/g, (m, k) => UNESC[k]);
-  const WIKI = /\[\[([^\[\]\n]{1,120})\]\]/g;
 
-  /** Raw note titles linked in a text, e.g. "see [[Plan]]" → ["Plan"]. */
-  function linkTitles(text) {
-    const out = []; let m;
-    const re = new RegExp(WIKI.source, 'g');
-    while ((m = re.exec(String(text || '')))) out.push(m[1].trim());
-    return out;
+  // One left-to-right pass over escaped text finds, whichever comes first:
+  //   1 `code`   2 [[Note title]]   3-4 [text](address)   5-6 a bare https:// address (5 is the character before it).
+  // Address characters: anything but spaces, & (except &amp;, an escaped &) and parentheses, which may come in pairs
+  // as in https://en.wikipedia.org/wiki/Bar_(law). [[…]] and [text] stop at the next bracket, so a line full of [
+  // stays fast. Keep the [[…]] part in step with notelinks-core.js.
+  const TOKEN = /`([^`\n]+)`|\[\[([^[\]\n]+)\]\]|\[([^[\]\n]+)\]\(((?:https?:\/\/|mailto:)(?:&amp;|[^\s()&]|\((?:&amp;|[^\s()&])*\))+)\)|(^|[^\w/@.-])(https?:\/\/(?:&amp;|[^\s()&]|\((?:&amp;|[^\s()&])*\))+)/g;
+  const LINK_ATTRS = 'target="_blank" rel="noopener noreferrer"';
+
+  /** **bold**, *italic*, ~~strike~~ on escaped text. Italic * must touch its words and not sit inside a word (any script). */
+  function emph(s) {
+    return s
+      .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*\p{L}\p{N}_])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?![*\p{L}\p{N}_])/gu, '$1<em>$2</em>')
+      .replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
   }
 
-  /** Inline formatting on already-escaped text. opts.resolve(title) → true if a note has that title. */
-  function inline(s, opts = {}) {
-    const codes = [];
-    s = s.replace(/`([^`\n]+)`/g, (_, c) => { codes.push(`<code>${c}</code>`); return `\u0000${codes.length - 1}\u0000`; });
-    s = s.replace(WIKI, (_, t) => {
-      const title = unesc(t).trim();
-      const missing = opts.resolve && !opts.resolve(title);
-      return `<a class="wikilink${missing ? ' missing' : ''}" href="#" data-wiki="${t.trim()}">${t.trim()}</a>`;
+  /** Inline formatting on escaped text. opts.resolve(title) → true if a note has that title. */
+  function inline(s, opts) {
+    const keep = [];
+    // Finished HTML waits behind a marker (NUL, removed from note text up front) until emphasis is done.
+    const stash = (html) => `\x00${keep.push(html) - 1}\x00`;
+    const codes = (t) => t.replace(/`([^`\n]+)`/g, (_, c) => stash(`<code>${c}</code>`));
+    s = s.replace(TOKEN, (m, code, wiki, text, href, before, url) => {
+      if (code !== undefined) return stash(`<code>${code}</code>`);
+      if (wiki !== undefined) {
+        const t = wiki.trim(); if (!t) return m;
+        const missing = opts.resolve && !opts.resolve(unesc(t));
+        return stash(`<a class="wikilink${missing ? ' missing' : ''}" href="#" data-wiki="${t}">${t}</a>`);
+      }
+      if (href !== undefined) return stash(`<a href="${href}" ${LINK_ATTRS}>${emph(codes(text))}</a>`);
+      // A sentence may end right after an address: the full stop is not part of it.
+      const tail = (/[.,;:!?]+$/.exec(url) || [''])[0];
+      const u = tail ? url.slice(0, -tail.length) : url;
+      return before + stash(`<a href="${u}" ${LINK_ATTRS}>${u}</a>`) + tail;
     });
-    s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+)\)/g, (_, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
-    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>');
-    s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
-    return s.replace(/\u0000(\d+)\u0000/g, (_, i) => codes[+i]);
+    const back = (t) => t.replace(/\x00(\d+)\x00/g, (_, i) => back(keep[+i]));
+    return back(emph(s));
   }
+
+  const indentOf = (s) => s.replace(/\t/g, '    ').length;
 
   /** Note text → HTML. */
   function md(text, opts = {}) {
-    const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
-    const out = []; let para = [], list = null, code = null;
-    const flush = () => { if (para.length) { out.push(`<p>${para.map((l) => inline(esc(l), opts)).join('<br>')}</p>`); para = []; } };
-    const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
-    const openList = (tag) => { if (list !== tag) { closeList(); out.push(`<${tag}>`); list = tag; } };
+    const lines = String(text || '').replace(/\x00/g, '').replace(/\r\n?/g, '\n').split('\n');
+    const out = [];
+    let para = [], quote = [], code = null, gap = false;
+    const lists = [];   // open lists, outermost first: { tag, indent }; the last <li> of each is still open
+    const il = (s) => inline(esc(s), opts);
+    const flushPara = () => { if (para.length) { out.push(`<p>${para.map(il).join('<br>')}</p>`); para = []; } };
+    const flushQuote = () => { if (quote.length) { out.push(`<blockquote>${md(quote.join('\n'), opts)}</blockquote>`); quote = []; } };
+    const closeLists = (keep = 0) => { while (lists.length > keep) out.push(`</li></${lists.pop().tag}>`); };
+    const endBlocks = () => { flushPara(); flushQuote(); closeLists(); };
+
+    function listItem(tag, indent, start, li) {
+      flushPara(); flushQuote();
+      while (lists.length && indent < lists[lists.length - 1].indent) closeLists(lists.length - 1);
+      const top = lists[lists.length - 1];
+      const open = () => { lists.push({ tag, indent }); out.push(tag === 'ol' && start !== 1 ? `<ol start="${start}">` : `<${tag}>`); };
+      if (top && indent < top.indent + 2) {            // same level: a sibling
+        if (top.tag === tag) out.push('</li>');
+        else { closeLists(lists.length - 1); open(); }   // - after 1. at the same level starts a new list
+      } else open();                                    // indented further (or the first item): a list inside the open item
+      out.push(li);
+    }
+
     for (const raw of lines) {
-      if (code !== null) {
-        if (/^```/.test(raw)) { out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`); code = null; }
-        else code.push(raw);
+      if (code) {
+        if (/^\s*```/.test(raw)) { out.push(`<pre><code>${esc(code.lines.join('\n'))}</code></pre>`); code = null; }
+        else code.lines.push(code.pad && raw.startsWith(code.pad) ? raw.slice(code.pad.length) : raw);
         continue;
       }
-      if (/^```/.test(raw)) { flush(); closeList(); code = []; continue; }
-      if (!raw.trim()) { flush(); closeList(); continue; }
-      const h = raw.match(/^(#{1,3})\s+(.*)$/);
-      const task = raw.match(/^\s*[-*]\s+\[( |x|X)\]\s+(.*)$/);
-      const ul = raw.match(/^\s*[-*]\s+(.*)$/);
-      const ol = raw.match(/^\s*\d+[.)]\s+(.*)$/);
-      const quote = raw.match(/^>\s?(.*)$/);
-      if (h) { flush(); closeList(); const tag = `h${h[1].length + 2}`; out.push(`<${tag}>${inline(esc(h[2]), opts)}</${tag}>`); }
-      else if (/^(---+|\*\*\*+)$/.test(raw.trim())) { flush(); closeList(); out.push('<hr>'); }
-      else if (task) {
-        flush(); openList('ul');
-        const done = task[1] !== ' ';
-        out.push(`<li class="md-task${done ? ' done' : ''}"><input type="checkbox" disabled${done ? ' checked' : ''}> <span>${inline(esc(task[2]), opts)}</span></li>`);
+      if (!raw.trim()) { flushPara(); flushQuote(); gap = lists.length > 0; continue; }
+
+      const lead = /^[ \t]*/.exec(raw)[0];
+      const indent = indentOf(lead);
+      const fence = /^```/.test(raw.slice(lead.length));
+      const task = /^[ \t]*[-*+]\s+\[( |x|X)\]\s+(.*)$/.exec(raw);
+      const ul = /^[ \t]*[-*+]\s+(.*)$/.exec(raw);
+      const ol = /^[ \t]*(\d{1,9})[.)]\s+(.*)$/.exec(raw);
+      const hr = /^(-{3,}|\*{3,}|_{3,})$/.test(raw.trim());
+      const inList = lists.length > 0 && indent > 0;    // an indented line under a list item belongs to it
+      // A blank line ends a list unless the list goes on (another item, or an indented line under the last one).
+      if (gap && !(task || (ul && !hr) || ol || inList)) closeLists();
+      gap = false;
+      const quoteLine = /^ {0,3}>\s?(.*)$/.exec(raw);
+      if (!quoteLine) flushQuote();
+
+      if (fence) {
+        flushPara();
+        if (!inList) closeLists();                      // an indented fence under a list item stays in that item
+        code = { lines: [], pad: lead };
+        continue;
       }
-      else if (ul) { flush(); openList('ul'); out.push(`<li>${inline(esc(ul[1]), opts)}</li>`); }
-      else if (ol) { flush(); openList('ol'); out.push(`<li>${inline(esc(ol[1]), opts)}</li>`); }
-      else if (quote) { flush(); closeList(); out.push(`<blockquote>${inline(esc(quote[1]), opts)}</blockquote>`); }
-      else { closeList(); para.push(raw); }
+      const h = /^(#{1,3})\s+(.*)$/.exec(raw);
+      if (h) { endBlocks(); const tag = `h${h[1].length + 2}`; out.push(`<${tag}>${il(h[2])}</${tag}>`); }
+      else if (hr) { endBlocks(); out.push('<hr>'); }
+      else if (task) {
+        const done = task[1] !== ' ';
+        listItem('ul', indent, 1, `<li class="md-task${done ? ' done' : ''}"><input type="checkbox" disabled${done ? ' checked' : ''}> <span>${il(task[2])}</span>`);
+      }
+      else if (ul) listItem('ul', indent, 1, `<li>${il(ul[1])}`);
+      else if (ol) listItem('ol', indent, +ol[1], `<li>${il(ol[2])}`);
+      else if (quoteLine) { flushPara(); closeLists(); quote.push(quoteLine[1]); }
+      else if (inList) out.push(`<br>${il(raw.trim())}`);
+      else { closeLists(); para.push(raw); }
     }
-    flush(); closeList();
-    if (code !== null) out.push(`<pre><code>${esc(code.join('\n'))}</code></pre>`);
+    if (code) out.push(`<pre><code>${esc(code.lines.join('\n'))}</code></pre>`);
+    endBlocks();
     return out.join('');
   }
 
-  return { md, esc, inline, linkTitles };
+  return { md, esc };
 });

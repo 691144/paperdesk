@@ -2,7 +2,12 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
+  <!-- No inline script runs except the two below (by hash); all code and fonts come from this site (libraries in vendor/).
+       Connections stay open (cloud sync, Send services, a local AI server, model downloads) and web pages may be shown in frames.
+       Hosting may send the same policy as a header, with frame-ancestors added (see vercel.json); keep the two in step. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-0lw5YM9xrR6WZuH7QUf02xnV2M7UflZe7V79NYTwXPY=' 'sha256-x8SfFGEAJ0BgGA2Me0jbDgGafw01hJvkgKoDE7Ou3ag=' blob: 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src * data: blob:; media-src * data: blob:; connect-src * data: blob:; frame-src https: data: blob:; object-src 'none'; base-uri 'self'; form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <script>try{document.documentElement.dataset.theme=localStorage.getItem('pd.theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')}catch(e){}</script>
   <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#1D1F22" media="(prefers-color-scheme: dark)" />
   <meta name="description" content="PaperDesk — an infinite, borderless desk for dumping thoughts, files, voice memos, web snapshots and tasks." />
@@ -14,14 +19,12 @@
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" />
+  <link rel="preload" href="fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="freeboard_features.css" />
   <link rel="stylesheet" href="send.css" />
   <link rel="stylesheet" href="ai.css" />
   <link rel="stylesheet" href="look.css" />
-  <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.min.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/" } }</script>
+  <script type="importmap">{ "imports": { "three": "./vendor/three@0.186.1/three.module.js", "three/addons/": "./vendor/three@0.186.1/addons/" } }</script>
   <title>PaperDesk</title>
   <link rel="stylesheet" href="app.css" />
 </head>
@@ -113,10 +116,10 @@
 
   <div id="app">
     <header class="topbar">
-      <a class="brand" href="#" aria-label="PaperDesk home" onclick="event.preventDefault()">
+      <div class="brand">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h11l5 5v13H4z" fill="var(--accent)"/><path d="M15 3v5h5" fill="var(--accent-soft)"/><path d="M8 13h8M8 17h5" stroke="var(--on-accent)" stroke-width="1.75" stroke-linecap="round"/></svg>
         PaperDesk
-      </a>
+      </div>
       <button class="desk-switch" id="desk-switch" aria-haspopup="dialog">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 3h11l5 5v13H4z" fill="var(--accent)"/><path d="M15 3v5h5" fill="var(--accent-soft)"/><path d="M8 13h8M8 17h5" stroke="var(--on-accent)" stroke-width="1.75" stroke-linecap="round"/></svg>
         <span id="desk-switch-label">Main desk</span>
@@ -153,7 +156,7 @@
     </div>
 
     <main id="workspace">
-      <div id="viewport" aria-label="Desk paper. Double-click to write.">
+      <div id="viewport" role="application" aria-roledescription="desk" aria-label="Desk paper. Double-click to write. Tab moves between notes, arrow keys move the selected note, Enter opens it.">
         <div id="world">
           <div id="fences"></div>
           <svg id="ink"></svg>
@@ -184,7 +187,7 @@
       <div class="overlay float" id="link-banner" role="status">
         <svg class="i" style="color:var(--accent)"><use href="#i-link"/></svg>
         <span id="link-msg">Choose the first note to link</span>
-        <button class="btn ghost" id="link-group"><span class="gdot" id="link-group-dot"></span><span id="link-group-name">Product Launch</span></button>
+        <button class="btn ghost" id="link-group"><span class="gdot" id="link-group-dot"></span><span id="link-group-name">Getting started</span></button>
         <button class="btn primary" id="link-done" style="height:34px">Done</button>
       </div>
 

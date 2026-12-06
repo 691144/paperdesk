@@ -9,14 +9,22 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const STOP = new Set(('a an and are as at be but by for from has have how i in is it its me my of on or our so that the their them then there these they this to was we what when where which who whom why will with you your ' +
-    'ο η το οι τα των του της τον την και να με σε για απο από στο στη στην στον ειναι είναι ποια ποιο ποιος ποιες τι πως πώς που πού').split(' '));
+  /** Lower case without accents, and Greek final sigma as plain sigma: "Ταξίδι" and "ταξιδι" fold the same.
+   *  Search and Ask both compare text through this one function. */
+  function fold(text) {
+    return String(text || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/ς/g, 'σ');
+  }
+  /** Folded words (letters and digits), in order, nothing dropped. */
+  function words(text) { return fold(text).match(/[\p{L}\p{N}]+/gu) || []; }
 
-  /** Lower-case words without accents; long words are cut to 6 letters as a stem. */
+  // Stop words are folded the same way as the text, so accented and final-sigma forms are removed too.
+  const STOP = new Set(words('a an and are as at be but by for from has have how i in is it its me my of on or our so that the their them then there these they this to was we what when where which who whom why will with you your ' +
+    'ο η το οι τα των του της τον την και να με σε για απο από στο στη στην στον ειναι είναι ποια ποιο ποιος ποιες τι πως πώς που πού'));
+
+  /** Words for ranking: folded, stop words and one-letter words dropped, long words cut to 6 letters as a stem. */
   function tokens(text) {
-    const flat = String(text || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ς/g, 'σ');
     const out = [];
-    for (const w of flat.match(/[\p{L}\p{N}]+/gu) || []) {
+    for (const w of words(text)) {
       if (w.length < 2 || STOP.has(w)) continue;
       out.push(w.length > 6 ? w.slice(0, 6) : w);
     }
@@ -53,5 +61,5 @@
     return scored.sort((x, y) => y.score - x.score).slice(0, k);
   }
 
-  return { tokens, rank };
+  return { fold, words, tokens, rank };
 });

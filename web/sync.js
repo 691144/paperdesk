@@ -12,27 +12,35 @@
     set(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage blocked */ } },
   };
   const NAMES = { google: 'Google Drive', microsoft: 'OneDrive' };
-  const st = { type: ls.get('pd.sync.provider'), status: 'off', error: '', last: ls.get('pd.sync.last') || 0, engine: null, timer: 0, typingAt: 0, backoff: 0, applying: false, dialog: null };
+  const ENGINE_KEYS = ['base', 'seen', 'uploaded', 'pending', 'account', 'orphans', 'sweptAt', 'baseAt'];
+  const st = {
+    type: ls.get('pd.sync.provider'), status: 'off', error: '', last: ls.get('pd.sync.last') || 0, engine: null, timer: 0,
+    typingAt: 0, activeAt: Date.now(), pointerDown: false, backoff: 0, retryAt: 0, applying: false, dialog: null,
+    leader: false, ready: false, baseAtLoad: null, blobWarned: 0,
+  };
 
   const kvFor = (type) => { const pre = `pd.sync.${type}.`; return { get: (k) => ls.get(pre + k), set: (k, v) => ls.set(pre + k, v) }; };
   const provider = () => (st.type ? Cloud.providers[st.type] : null);
   const connected = () => !!provider()?.connected;
   function makeEngine() {
-    st.engine = st.type ? new Core.SyncEngine({ provider: Cloud.providers[st.type], kv: kvFor(st.type), getBoards: () => S.boards, applyBoards }) : null;
+    st.engine = st.type ? new Core.SyncEngine({ provider: Cloud.providers[st.type], kv: kvFor(st.type), getBoards: () => S.boards, applyBoards, flush: () => A.flushSave() }) : null;
   }
+  const newId = () => 'n_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
   /* ---------- applying changes from another device ---------- */
   function captureFocus() {
     const el = document.activeElement;
     const noteEl = el?.closest?.('.note');
     if (!noteEl || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) return null;
-    let sel = null;
-    if (el.dataset.noteField) sel = `[data-note-field="${el.dataset.noteField}"]`;
+    let sel = null, field = null;
+    if (el.dataset.noteField) { sel = `[data-note-field="${el.dataset.noteField}"]`; field = el.dataset.noteField; }
     else if (el.dataset.taskEdit != null) sel = `[data-task-edit="${el.dataset.taskEdit}"]`;
-    else if (el.classList.contains('edit-title')) sel = '.edit-title';
-    else if (el.classList.contains('edit-body')) sel = '.edit-body';
+    else if (el.classList.contains('edit-title')) { sel = '.edit-title'; field = 'title'; }
+    else if (el.classList.contains('edit-body')) { sel = '.edit-body'; field = 'body'; }
     if (!sel) return null;
-    return { id: noteEl.dataset.id, sel, value: el.value, start: el.selectionStart, end: el.selectionEnd, editing: S.editingId === noteEl.dataset.id };
+    const editing = S.editingId === noteEl.dataset.id;
+    const before = editing && field ? findNote(noteEl.dataset.id)?.[field] : undefined;
+    return { id: noteEl.dataset.id, sel, field, before, value: el.value, start: el.selectionStart, end: el.selectionEnd, editing };
   }
   function restoreFocus(f) {
     if (!f) return;
@@ -42,23 +50,59 @@
     el.focus({ preventScroll: true });
     try { el.setSelectionRange(f.start, f.end); } catch { /* not a text field */ }
   }
+  /* The note being typed in was also changed on another device, in the same field. The text being typed stays
+     (and wins when it is committed), so the other device's version is kept as a conflict copy, as the sync
+     merge does for edits that were both saved. */
+  function keepTheirs(f) {
+    if (!f?.editing || !f.field) return;
+    const n = findNote(f.id); if (!n) return;
+    const theirs = n[f.field];
+    if (theirs === f.before || theirs === f.value) return;
+    const board = S.boards.find((b) => (b.notes || []).some((x) => x.id === n.id)); if (!board) return;
+    const copy = JSON.parse(JSON.stringify(n));
+    delete copy.recording; delete copy.playing;
+    Object.assign(copy, { id: newId(), title: 'Conflict copy · ' + (n.title || 'Untitled'), x: (n.x || 0) + 24, y: (n.y || 0) + 24 });
+    board.notes.push(copy);
+    toast('Another device changed the note you are editing. Its version is kept as a "Conflict copy" note.');
+  }
   function applyBoards(boards) {
     if (!boards.length) return;
     const focus = captureFocus();
     st.applying = true;
     try {
-      S.boards = boards;
+      A.replaceBoards(boards);   // the app's one way to swap desks: checks them, keeps this device's zoom, drops gone selections
       S.undo = []; S.redo = [];   // older undo steps would undo the other device's changes
-      if (!S.boards.some((b) => b.id === S.activeId) && !String(S.activeId).startsWith('group:')) S.activeId = S.boards[0].id;
-      if (S.sel && !findNote(S.sel)) S.sel = null;
-      for (const id of [...S.multi]) if (!findNote(id)) S.multi.delete(id);
-      if (S.multi.size < 2) S.multi.clear();
-      if (S.previewId && !findNote(S.previewId)) S.previewId = null;
-      if (S.maxId && !findNote(S.maxId)) S.maxId = null;
+      keepTheirs(focus);
       renderAll();
       save();
     } finally { setTimeout(() => { st.applying = false; }, 400); }
     restoreFocus(focus);
+  }
+
+  /* ---------- only one window syncs ---------- */
+  /* Two windows syncing the same workspace would each merge against what the other last shared, and a window
+     whose notes are older would read the other's new notes as deleted. The first window holds a lock for as
+     long as it is open; the others wait and take over when it closes. */
+  const LOCK = 'paperdesk-sync';
+  function claimLeadership() {
+    if (!navigator.locks?.request) { st.leader = true; return Promise.resolve(true); }
+    return new Promise((resolve) => {
+      navigator.locks.request(LOCK, { ifAvailable: true }, (lock) => {
+        if (!lock) { resolve(false); waitForLeadership(); return undefined; }
+        st.leader = true; resolve(true);
+        return new Promise(() => {});   // held until this window closes
+      }).catch(() => { st.leader = true; resolve(true); });
+    });
+  }
+  function waitForLeadership() {
+    navigator.locks.request(LOCK, () => {
+      st.leader = true;
+      // If the other window synced while this one was open, the notes here are older than what was shared.
+      const now = st.type ? kvFor(st.type).get('baseAt') : null;
+      if (st.type && connected() && now !== st.baseAtLoad) setStatus('stale');
+      else { setStatus(st.type && connected() ? 'idle' : 'off'); run('auto'); }
+      return new Promise(() => {});
+    }).catch(() => { /* locks refused: this window stays a follower */ });
   }
 
   /* ---------- when to sync ---------- */
@@ -67,58 +111,96 @@
     renderTopbar(); paintButton(); renderDialog();
   }
   const isTyping = () => Date.now() - st.typingAt < 1500;
+  /** Waits at least `delay`, and never less than a back-off or Retry-After still running. */
   function schedule(delay = 2000) {
     clearTimeout(st.timer);
-    if (st.engine && connected()) st.timer = setTimeout(run, delay);
+    if (st.engine && connected()) st.timer = setTimeout(() => run('auto'), Math.max(delay, st.retryAt - Date.now()));
   }
+  /** Records when this device's changes were made while they cannot sync yet (offline, waiting to retry). */
+  function track() { st.engine?.track().catch(() => {}); }
   async function run(trigger = 'auto', opts = {}) {
-    if (!st.engine || !connected()) return;
-    if (st.status === 'paused' && trigger !== 'manual') return;   // waits for the user's answer
-    if (!navigator.onLine) { setStatus('offline'); return; }
+    if (!st.ready || !st.engine || !connected()) return;
+    if (!st.leader) { if (st.status !== 'otherTab') setStatus('otherTab'); return; }
+    if (st.status === 'stale') return;                              // needs a reload first
+    if (st.status === 'paused' && trigger !== 'manual') { track(); return; }   // waits for the user's answer
+    if (!navigator.onLine) { setStatus('offline'); track(); return; }
+    // automatic syncs wait out a back-off; "Sync now" and coming back online do not
+    if ((trigger === 'auto' || trigger === 'resume') && Date.now() < st.retryAt) { track(); schedule(); return; }
     if (isTyping() && trigger === 'auto') { schedule(1500); return; }
     setStatus('syncing');
     try {
       const r = await st.engine.sync(opts);
-      st.last = Date.now(); ls.set('pd.sync.last', st.last); st.backoff = 0;
+      st.last = Date.now(); ls.set('pd.sync.last', st.last); st.backoff = 0; st.retryAt = 0;
       setStatus('ok');
       if (r.skewMs > 5 * 60000 && !st.skewWarned) { st.skewWarned = true; toast(`A device's clock is about ${Math.round(r.skewMs / 60000)} minutes ahead of this one. Sync still keeps edits in order, but set its time to automatic.`); }
-      if (r.conflicts) toast(`Merged changes from another device (${r.conflicts} edited on both — see "Conflict copy" notes)`);
+      if (r.copies) toast(`Merged changes from another device. ${r.copies === 1 ? 'A note was' : r.copies + ' notes were'} edited on both: the other version is kept as a "Conflict copy" note.`);
+      else if (r.conflicts) toast(`Merged changes from another device (${r.conflicts} edited on both; the newer edit was kept).`);
+      if (r.blobErrors && r.blobErrors !== st.blobWarned) toast(`${r.blobErrors === 1 ? 'An attachment' : r.blobErrors + ' attachments'} could not be uploaded. Sync tries again each time.`);
+      st.blobWarned = r.blobErrors || 0;
     } catch (e) {
       if (e.code === 'mass-delete') { clearTimeout(st.timer); setStatus('paused', e.message); return; }
-      if (e.code === 'auth') { setStatus('needsAuth', e.message); renewSilently(trigger); return; }
+      if (e.code === 'auth') { setStatus('needsAuth', e.message); maybeRenew(trigger); return; }
       setStatus(e.code === 'network' ? 'offline' : 'error', e.message || String(e));
-      st.backoff = Math.min(Math.max(st.backoff * 2, 15000), 300000);
-      schedule(st.backoff);
+      // a newer PaperDesk wrote the file: nothing will change until this one is updated
+      st.backoff = e.code === 'format' ? 30 * 60000 : Math.min(Math.max(st.backoff * 2, 15000), 300000);
+      const wait = Math.max(st.backoff, e.retryAfterMs || 0);
+      st.retryAt = Date.now() + wait;
+      schedule(wait);
     }
   }
-  /** Renews an expired sign-in without a prompt. It reloads the page, so it only
-      runs when the app is opened or switched back to, never while typing. */
-  async function renewSilently(trigger) {
-    if (trigger !== 'startup' && trigger !== 'resume') return;
-    if (S.editingId || isTyping() || document.visibilityState !== 'visible' || !navigator.onLine) return;
+
+  /* ---------- renewing a Google sign-in ---------- */
+  /* Google sign-ins in a browser last an hour and can only be renewed by visiting Google, which reloads the
+     page. (Microsoft renews in the background with its refresh token.) So the renewal waits for a moment when
+     nothing is lost: the app is in the background, or has been left alone for a while with nothing open,
+     nothing being typed or recorded. It starts a few minutes before the sign-in runs out, so sync rarely stops. */
+  const RENEW_AHEAD = 5 * 60000, IDLE_MS = 2 * 60000;
+  function busy() {
+    if (S.editingId || Date.now() - st.typingAt < 30000 || st.pointerDown) return true;
+    if (document.querySelector('dialog[open]')) return true;
+    return S.boards.some((b) => (b.notes || []).some((n) => n.recording));
+  }
+  async function maybeRenew(reason) {
+    const p = provider();
+    if (!p || st.type !== 'google' || !p.connected || !st.leader || !navigator.onLine) return;
+    if (st.status !== 'needsAuth' && p.expiresAt - Date.now() > RENEW_AHEAD) return;
     if (Date.now() - (ls.get('pd.auth.silentAt') || 0) < 10 * 60000) return;
+    if (reason === 'startup') { if (/[?&](share|action|create)=/.test(location.search)) return; }   // let the launch action finish first
+    else if (busy() || (document.visibilityState === 'visible' && Date.now() - st.activeAt < IDLE_MS)) return;
     ls.set('pd.auth.silentAt', Date.now());
     await goToSignIn(st.type, true);
   }
   async function goToSignIn(type, silent = false) {
     if (S.editingId) A.commitEdit();
     save();
-    await new Promise((r) => setTimeout(r, 350));   // let the local save finish
+    await A.flushSave();   // the page is about to go to the sign-in
     await Cloud.startSignIn(type, { silent });
   }
 
   A.onSaved = () => { if (!st.applying) schedule(2000); };
-  document.addEventListener('input', () => { st.typingAt = Date.now(); }, true);
-  document.addEventListener('keydown', () => { st.typingAt = Date.now(); }, true);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(() => run('resume'), 300); });
-  window.addEventListener('online', () => run('auto'));
-  setInterval(() => { if (document.visibilityState === 'visible' && st.status !== 'syncing') run('auto'); }, 45000);
+  const active = () => { st.activeAt = Date.now(); };
+  document.addEventListener('input', () => { st.typingAt = Date.now(); active(); }, true);
+  document.addEventListener('keydown', () => { st.typingAt = Date.now(); active(); }, true);
+  document.addEventListener('pointerdown', () => { st.pointerDown = true; active(); }, true);
+  document.addEventListener('pointerup', () => { st.pointerDown = false; }, true);
+  document.addEventListener('pointercancel', () => { st.pointerDown = false; }, true);
+  document.addEventListener('wheel', active, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') setTimeout(() => run('resume'), 300);
+    else maybeRenew('hidden');
+  });
+  window.addEventListener('online', () => run('online'));
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && st.status !== 'syncing') run('auto');
+    maybeRenew('tick');
+  }, 45000);
 
   /* ---------- actions ---------- */
   async function choose(type) {
     if (type === st.type) return;
     clearTimeout(st.timer);
     st.type = type; ls.set('pd.sync.provider', type);
+    st.retryAt = 0; st.backoff = 0;
     makeEngine();
     setStatus(type && connected() ? 'idle' : 'off');
     if (type && connected()) run('manual');
@@ -126,18 +208,21 @@
   async function disconnect() {
     const type = st.type; if (!type) return;
     clearTimeout(st.timer);
-    await Cloud.providers[type].disconnect();
-    for (const k of ['base', 'seen', 'uploaded']) kvFor(type).set(k, null);
+    // Send to uses the same sign-in for OneNote, To Do, Google Tasks and Docs: then only syncing stops.
+    const signedOut = await Cloud.providers[type].disconnect({ keepForSend: true });
+    for (const k of ENGINE_KEYS) kvFor(type).set(k, null);
+    if (!signedOut) { st.type = null; ls.set('pd.sync.provider', null); }
     makeEngine();
     setStatus('off');
-    toast(`Disconnected from ${NAMES[type]}. Your desks stay on this device.`);
+    toast(signedOut ? `Disconnected from ${NAMES[type]}. Your desks stay on this device.`
+      : `Stopped syncing with ${NAMES[type]}. You stay signed in for Send to, and your desks stay on this device.`);
   }
 
   /* ---------- top bar ---------- */
   function label() {
     if (!st.type) return 'This device';
     if (!connected()) return 'Not connected';
-    return { syncing: 'Syncing…', offline: 'Offline', needsAuth: 'Reconnect', error: 'Sync issue', paused: 'Sync paused' }[st.status] || 'Synced';
+    return { syncing: 'Syncing…', offline: 'Offline', needsAuth: 'Reconnect', error: 'Sync issue', paused: 'Sync paused', otherTab: 'Other window syncs', stale: 'Reload to sync' }[st.status] || 'Synced';
   }
   function paintButton() {
     const b = $('#sync-btn'); if (!b) return;
@@ -146,9 +231,9 @@
   }
   const css = document.createElement('style');
   css.textContent = `
-    #sync-btn[data-state="local"] svg, #sync-btn[data-state="off"] svg { color: var(--ink-3); }
+    #sync-btn[data-state="local"] svg, #sync-btn[data-state="off"] svg, #sync-btn[data-state="otherTab"] svg { color: var(--ink-3); }
     #sync-btn[data-state="syncing"] svg { color: var(--accent); animation: pd-pulse 1s ease-in-out infinite; }
-    #sync-btn[data-state="error"] svg, #sync-btn[data-state="needsAuth"] svg, #sync-btn[data-state="offline"] svg, #sync-btn[data-state="paused"] svg { color: var(--danger); }
+    #sync-btn[data-state="error"] svg, #sync-btn[data-state="needsAuth"] svg, #sync-btn[data-state="offline"] svg, #sync-btn[data-state="paused"] svg, #sync-btn[data-state="stale"] svg { color: var(--danger); }
     .pd-sync-snaps { margin-top: 12px; display: grid; gap: 6px; }
     .pd-sync-snap { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
     @keyframes pd-pulse { 50% { opacity: .35; } }
@@ -176,12 +261,16 @@
       needsAuth: `${name} needs you to sign in again.`,
       error: `Sync problem: ${esc(st.error)} ${when}`,
       paused: `<b>Sync paused.</b> ${esc(st.error)} Nothing on this device was changed. Allow it only if you meant to remove those notes.`,
+      otherTab: 'PaperDesk is also open in another window or tab, and only one of them syncs. This one takes over when the other is closed.',
+      stale: '<b>PaperDesk synced in another window while this one was open</b>, so the desks here may be out of date. Reload this window before syncing from it.',
     }[st.status] || `Up to date. ${when}`;
-    const bad = ['offline', 'needsAuth', 'error', 'paused'].includes(st.status);
+    const bad = ['offline', 'needsAuth', 'error', 'paused', 'stale'].includes(st.status);
     const action = {
       needsAuth: `<button type="button" class="btn primary" data-act="reconnect">Sign in again</button>`,
       paused: `<button type="button" class="btn primary" data-act="allow-deletes">Allow these deletions</button>`,
-    }[st.status] || `<button type="button" class="btn primary" data-act="sync" ${st.status === 'syncing' ? 'disabled' : ''}>Sync now</button>`;
+      otherTab: '',
+      stale: `<button type="button" class="btn primary" data-act="reload">Reload</button>`,
+    }[st.status] ?? `<button type="button" class="btn primary" data-act="sync" ${st.status === 'syncing' ? 'disabled' : ''}>Sync now</button>`;
     return `<div class="pd-sync-status${bad ? ' bad' : ''}">Connected to <b>${name}</b>${who}.<br/>${line}
       <div class="pd-sync-row">
         ${action}
@@ -195,16 +284,23 @@
       ${days.slice(0, 10).map((d) => `<div class="pd-sync-snap"><span>${esc(d)}</span><button type="button" class="btn ghost" data-act="restore" data-day="${esc(d)}">Restore</button></div>`).join('')}
       ${days.length > 10 ? `<div class="pd-sync-note">Showing the 10 most recent of ${days.length}.</div>` : ''}</div>`;
   }
-  function bodyHtml() {
+  /** The part of the dialog that changes with the sync status (redrawn often). */
+  function liveHtml() {
     const opt = (type, name, hint) => `<label class="provider"><input type="radio" name="pd-prov" value="${type}" ${st.type === (type || null) ? 'checked' : ''}/><span class="grow"><b>${name}</b><small>${hint}</small></span></label>`;
-    const ids = ['google', 'microsoft'].map((t) => `<label>${NAMES[t]} client ID<input class="field mono" data-client="${t}" value="${esc(Cloud.clientId(t))}" placeholder="${t === 'google' ? '…apps.googleusercontent.com' : 'Application (client) ID'}"/></label>`).join('');
     return `
       <div class="links">
         ${opt('', 'This device only', 'Saved in this browser')}
         ${opt('google', 'Google Drive', Cloud.providers.google.connected ? 'Connected' : 'Private app folder in your Drive')}
         ${opt('microsoft', 'OneDrive', Cloud.providers.microsoft.connected ? 'Connected' : 'Apps folder in your OneDrive')}
       </div>
-      ${statusHtml()}
+      ${statusHtml()}`;
+  }
+  /* The rest is drawn once, so client IDs being typed (and the open "Use your own client ID" section) survive the
+     status changes that redraw the live part every 45 seconds. */
+  function bodyHtml() {
+    const ids = ['google', 'microsoft'].map((t) => `<label>${NAMES[t]} client ID<input class="field mono" data-client="${t}" value="${esc(Cloud.clientId(t))}" placeholder="${t === 'google' ? '…apps.googleusercontent.com' : 'Application (client) ID'}"/></label>`).join('');
+    return `
+      <div id="pd-sync-live">${liveHtml()}</div>
       <p class="pd-sync-note">Each device keeps its own copy and works offline. Changes merge note by note; if the same note was edited on two devices before they synced, the newer edit wins and the other is kept as a “Conflict copy” note. <a href="privacy.html" target="_blank" rel="noopener">Privacy</a></p>
       <details><summary style="cursor:pointer;font-size:13px;color:var(--ink-3)">Use your own client ID</summary>
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">${ids}
@@ -213,8 +309,11 @@
       </details>`;
   }
   function renderDialog() {
-    const body = st.dialog?.open && st.dialog.querySelector('#pd-sync-body');
-    if (body) body.innerHTML = bodyHtml();
+    const live = st.dialog?.open && st.dialog.querySelector('#pd-sync-live');
+    if (!live) return;
+    const focusedAct = document.activeElement && live.contains(document.activeElement) ? document.activeElement.dataset?.act : null;
+    live.innerHTML = liveHtml();
+    if (focusedAct) live.querySelector(`[data-act="${focusedAct}"]`)?.focus();   // keyboard users keep their place
   }
   function openSyncDialog() {
     st.dialog = openDialog(`<h2>Sync</h2>
@@ -228,11 +327,17 @@
         if (act === 'connect' || act === 'reconnect') { if (!provider()?.configured) return; await goToSignIn(st.type); }
         else if (act === 'sync') run('manual');
         else if (act === 'allow-deletes') run('manual', { allowDeletes: true });
+        else if (act === 'reload') { await A.flushSave(); location.reload(); }
         else if (act === 'restore') {
           const day = b.dataset.day;
           if (!confirm(`Restore your desks as they were on ${day}? Notes added or changed since then will be replaced.`)) return;
-          try { st.engine.restoreSnapshot(day); toast(`Restored the copy from ${day}`); run('manual'); }
-          catch (err) { toast(err.message || String(err)); }
+          b.disabled = true;
+          try {
+            const r = await st.engine.restoreSnapshot(day);
+            toast(r.missing ? `Restored the copy from ${day}. ${r.missing} attachment${r.missing === 1 ? '' : 's'} could not be found.` : `Restored the copy from ${day}`);
+            run('manual');
+          } catch (err) { toast(err.message || String(err)); }
+          finally { b.disabled = false; }
         }
         else if (act === 'disconnect') await disconnect();
         else if (act === 'backup') { dl.close(); window.PaperDeskFeatures?.backupDialog?.(); }
@@ -258,8 +363,11 @@
       else if (!back.silent) toast(`${NAMES[back.provider]} sign-in didn't finish: ${back.error}`);
     }
     makeEngine();
-    setStatus(st.type && connected() ? 'idle' : 'off');
+    st.baseAtLoad = st.type ? kvFor(st.type).get('baseAt') : null;
+    const lead = await claimLeadership();
+    st.ready = true;
+    setStatus(st.type && connected() ? (lead ? 'idle' : 'otherTab') : 'off');
     if (back && !back.ok && back.silent) { setStatus('needsAuth', back.error); return; }
-    run('startup');
+    if (lead) run('startup');
   })();
 })();

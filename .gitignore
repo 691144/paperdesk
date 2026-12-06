@@ -4,13 +4,11 @@ _backup_before_redesign/
 *.zip
 *.lnk
 
-# Local credentials and packaging
-cloud.env.json
-dist/
-
 # Editors and OS
 .DS_Store
 .idea/
 .vscode/
 .claude/
 *.log
+.vercel
+.env*

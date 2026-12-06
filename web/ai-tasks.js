@@ -1,5 +1,8 @@
 /* PaperDesk — task planning with AI (the prompts that IzzyTasks had), on whichever text model is set up:
- * the on-device model, or Claude when the cloud model is on (AI settings → Cloud model).
+ * the on-device model, or the cloud model when it is on (AI settings → Cloud model).
+ *
+ * They are listed under the note's "Plan…" entry (with the checklist and step actions of ai.js),
+ * not as separate menu entries.
  *
  *   Generate subtasks   a card or checklist item → 2–7 concrete steps
  *   How-to guide        the same, as a short list of actions
@@ -10,7 +13,7 @@
 (function () {
   const A = window.PaperDeskApp, AI = window.PaperDeskAI, K = window.PDColumns;
   if (!A || !AI || !AI.run || !K) return;
-  const { esc, pushUndo, renderAll, save, toast, promptText, ownerBoard, homeBoard } = A;
+  const { esc, toast, promptText, ownerBoard, homeBoard } = A;
   const KB = () => window.PaperDeskColumns;
   const T = () => window.PaperDeskTasks;
 
@@ -30,8 +33,15 @@
   };
 
   const deskOf = (n) => ownerBoard(n.id) || homeBoard();
-  const who = () => (AI.cloudOn?.() ? 'Made by Claude' : 'Made on this device') + '. Undo (Ctrl Z) takes it back.';
-  const steps = (j) => (j.steps || j.tasks || []).map((s) => ({ title: String(s.title || '').replace(/^\s*[-*•\d.)\]]+\s*/, '').trim(), description: String(s.description || '').trim() })).filter((s) => s.title);
+  // The real model name (Claude, a GPT model, a model on this computer…), from ai.js.
+  const who = () => `${AI.madeBy ? AI.madeBy() : 'Made on this device'}. Undo (Ctrl Z) takes it back.`;
+  // The same cleaning as ai.js: no bullet or "1." in front, but "2 eggs" keeps its 2; no repeats.
+  function steps(j) {
+    const seen = new Set();
+    return (j.steps || j.tasks || []).map((s) => ({ title: AI.cleanTasks([String(s?.title ?? '')])[0] || '', description: String(s?.description || '').trim() }))
+      .filter((s) => { const k = s.title.toLowerCase(); if (!s.title || seen.has(k)) return false; seen.add(k); return true; });
+  }
+  const copy = (text) => AI.copy(text);
   function taskText(title, body, extra) {
     return [`Title: ${title || 'Untitled'}`, body && `Description: ${body.slice(0, 3000)}`, extra && `The user asks: "${extra}"`].filter(Boolean).join('\n');
   }
@@ -54,18 +64,19 @@
     const extra = await ask(howto ? 'How-to guide' : 'Generate subtasks', 'Anything to focus on?');
     if (extra == null) return;
     AI.run({ title: howto ? 'Writing a how-to guide…' : 'Generating subtasks…', phase: 'Planning', exec: async (io) => {
-      const j = await AI.chatJSON(AI.msgs(`${howto ? P.howto : P.steps}\n\n${taskText(n.title, n.type === 'checklist' ? n.tasks.map((t) => '- ' + t.title).join('\n') : n.body, extra)}`), SCHEMA.steps, { onText: io.onText, maxTokens: 900, penalty: 0.4 });
+      const j = await AI.chatJSON(AI.msgs(`${howto ? P.howto : P.steps}\n\n${taskText(n.title, n.type === 'checklist' ? n.tasks.map((t) => '- ' + t.title).join('\n') : n.body, extra)}`), SCHEMA.steps, { onText: io.onText, signal: io.signal, maxTokens: 900, penalty: 0.4 });
       const list = steps(j);
       const board = deskOf(n), colId = K.colOf(board, n);
-      const acts = [{ label: 'Copy', run: async () => { try { await navigator.clipboard.writeText(list.map((s, i) => `${i + 1}. ${s.title}${s.description ? ' — ' + s.description : ''}`).join('\n')); toast('Copied'); } catch { toast('The browser blocked copying'); } return true; } }];
-      if (n.type === 'checklist') acts.push({ label: 'Add to this checklist', primary: true, run: () => { pushUndo(); n.tasks.push(...list.map((s) => ({ title: s.title, done: false }))); renderAll(); save(); toast(`${list.length} items added`, true); } });
+      const acts = [{ label: 'Copy', run: () => copy(list.map((s, i) => `${i + 1}. ${s.title}${s.description ? ' — ' + s.description : ''}`).join('\n')) }];
+      if (n.type === 'checklist') acts.push({ label: 'Add to this checklist', primary: true, run: () => { A.change(() => { n.tasks.push(...list.map((s) => ({ title: s.title, done: false }))); }); toast(`${list.length} items added`, true); } });
       else {
-        acts.push({ label: 'Add as cards', run: () => { pushUndo(); addCards(board, colId, list, n); renderAll(); toast(`${list.length} cards added`, true); } });
+        acts.push({ label: 'Add as cards', run: () => { A.change(() => { addCards(board, colId, list, n); }); toast(`${list.length} cards added`, true); } });
         acts.push({ label: 'Add a checklist card', primary: true, run: () => {
-          pushUndo();
-          const o = { type: 'checklist', title: `${howto ? 'How to' : 'Steps'}: ${n.title || 'task'}`, tasks: list.map((s) => ({ title: s.title, done: false })), h: Math.min(420, 110 + list.length * 26), x: n.x + n.w + 24, y: n.y };
-          if (KB()) KB().createCard(board, colId, o); else A.addNote(o);
-          renderAll(); toast('Checklist added', true);
+          A.change(() => {
+            const o = { type: 'checklist', title: `${howto ? 'How to' : 'Steps'}: ${n.title || 'task'}`, tasks: list.map((s) => ({ title: s.title, done: false })), h: Math.min(420, 110 + list.length * 26), x: n.x + n.w + 24, y: n.y };
+            if (KB()) KB().createCard(board, colId, o); else A.addNote(o);
+          });
+          toast('Checklist added', true);
         } });
       }
       return { title: howto ? `How to: ${n.title || 'task'}` : `Subtasks: ${n.title || 'task'}`, html: listHtml(list), actions: acts, foot: who() };
@@ -79,13 +90,13 @@
     if (extra == null) return;
     AI.run({ title: 'Working on the task…', phase: 'Writing', exec: async (io) => {
       const body = item ? `This is one step of the checklist "${n.title}".` : (n.type === 'checklist' ? n.tasks.map((t) => '- ' + t.title).join('\n') : n.body);
-      const j = await AI.chatJSON(AI.msgs(`${P.result}\n\n${taskText(title, body, extra)}`), SCHEMA.result, { onText: io.onText, maxTokens: 1800 });
+      const j = await AI.chatJSON(AI.msgs(`${P.result}\n\n${taskText(title, body, extra)}`), SCHEMA.result, { onText: io.onText, signal: io.signal, maxTokens: 1800 });
       const out = String(j.result || '').trim();
       if (!out) throw new Error('Nothing came back. Try again, or add more detail to the task.');
       const res = AI.textResult(`Results: ${title || 'task'}`, out, n, n.type === 'checklist' ? null : 'append');
       if (j.summary) res.html = `<p class="sd-note">${esc(j.summary)}</p>` + res.html;
       if (n.type === 'checklist') res.actions.forEach((a) => { a.primary = false; });
-      if (n.type === 'checklist') res.actions.push({ label: 'Add to the checklist notes', primary: true, run: () => { pushUndo(); n.body = (n.body ? n.body.replace(/\s*$/, '') + '\n\n' : '') + (item ? `${item.title}\n` : '') + (document.querySelector('#ai-out')?.value ?? out); renderAll(); save(); toast('Added to the checklist notes', true); } });
+      if (n.type === 'checklist') res.actions.push({ label: 'Add to the checklist notes', primary: true, run: () => { A.change(() => { n.body = (n.body ? n.body.replace(/\s*$/, '') + '\n\n' : '') + (item ? `${item.title}\n` : '') + (AI.outVal() || out); }); toast('Added to the checklist notes', true); } });
       res.foot = who();
       return res;
     } });
@@ -95,11 +106,17 @@
   function itemSteps(n, i, howto = false) {
     const t = n.tasks[i]; if (!t) return;
     AI.run({ title: 'Generating subtasks…', phase: 'Planning', exec: async (io) => {
-      const j = await AI.chatJSON(AI.msgs(`${howto ? P.howto : P.steps}\n\n${taskText(t.title, `One item of the checklist "${n.title}".`)}`), SCHEMA.steps, { onText: io.onText, maxTokens: 700, penalty: 0.4 });
+      const j = await AI.chatJSON(AI.msgs(`${howto ? P.howto : P.steps}\n\n${taskText(t.title, `One item of the checklist "${n.title}".`)}`), SCHEMA.steps, { onText: io.onText, signal: io.signal, maxTokens: 700, penalty: 0.4 });
       const list = steps(j);
       return { title: `Subtasks: ${t.title}`, html: listHtml(list), foot: who(), actions: [
-        { label: 'Make it a card with these', run: () => { pushUndo(); t.sub = [...(t.sub || []), ...list.map((s) => ({ title: s.title, done: false }))]; T()?.makeCard(n, n.tasks.indexOf(t)); } },
-        { label: 'Add as subtasks', primary: true, run: () => { pushUndo(); t.sub = [...(t.sub || []), ...list.map((s) => ({ title: s.title, done: false }))]; n.h = Math.min(420, n.h + list.length * 22); renderAll(); save(); toast(`${list.length} subtasks added`, true); } },
+        { label: 'Make it a card with these', run: () => {
+          A.change(() => {
+            // One undo step (taken by change) covers both the subtasks and the new card.
+            t.sub = [...(t.sub || []), ...list.map((s) => ({ title: s.title, done: false }))];
+            T()?.makeCard(n, n.tasks.indexOf(t), null, { undo: false });
+          });
+        } },
+        { label: 'Add as subtasks', primary: true, run: () => { A.change(() => { t.sub = [...(t.sub || []), ...list.map((s) => ({ title: s.title, done: false }))]; n.h = Math.min(420, (+n.h || 200) + list.length * 22); }); toast(`${list.length} subtasks added`, true); } },
       ] };
     } });
   }
@@ -116,16 +133,17 @@
     const goal = await promptText('New column from a goal', 'What do you want to achieve?', '', 'Plan it', 'e.g. Launch the bakery website by March');
     if (!goal || goal.trim().length < 3) return;
     AI.run({ title: 'Planning…', phase: 'Breaking the goal into tasks', exec: async (io) => {
-      const j = await AI.chatJSON(AI.msgs(`${P.plan}\n\nThe goal: "${goal.trim()}"`), SCHEMA.plan, { onText: io.onText, maxTokens: 1000, penalty: 0.4 });
+      const j = await AI.chatJSON(AI.msgs(`${P.plan}\n\nThe goal: "${goal.trim()}"`), SCHEMA.plan, { onText: io.onText, signal: io.signal, maxTokens: 1000, penalty: 0.4 });
       const list = steps(j);
       const name = String(j.column || '').trim().slice(0, 40) || goal.trim().slice(0, 40);
       return { title: name, html: `<p class="sd-note">Goal: ${esc(goal.trim())}</p>${listHtml(list)}`, foot: who(), actions: [
         { label: 'Add as a new column', primary: true, run: () => {
-          pushUndo();
-          K.ensureColumns(board);
-          const id = K.addColumn(board, name, 'purple', null);
-          addCards(board, id, list, null);
-          renderAll(); toast(`Column "${name}" added with ${list.length} cards`, true);
+          A.change(() => {
+            K.ensureColumns(board);
+            const id = K.addColumn(board, name, 'purple', null);
+            addCards(board, id, list, null);
+          });
+          toast(`Column "${name}" added with ${list.length} cards`, true);
         } },
       ] };
     } });
@@ -137,22 +155,22 @@
     const title = colId ? board.columns[colId]?.title : 'Inbox';
     const have = K.cardsIn(board, colId).map((n) => n.title).filter(Boolean);
     AI.run({ title: 'Suggesting cards…', phase: 'Planning', exec: async (io) => {
-      const j = await AI.chatJSON(AI.msgs(`${P.more}\n\nList name: ${title}\nTasks already there:\n${have.map((t) => '- ' + t).join('\n') || '(none yet)'}`), SCHEMA.steps, { onText: io.onText, maxTokens: 900, penalty: 0.5 });
+      const j = await AI.chatJSON(AI.msgs(`${P.more}\n\nList name: ${title}\nTasks already there:\n${have.map((t) => '- ' + t).join('\n') || '(none yet)'}`), SCHEMA.steps, { onText: io.onText, signal: io.signal, maxTokens: 900, penalty: 0.5 });
       const known = new Set(have.map((t) => t.toLowerCase()));
       const list = steps(j).filter((s) => !known.has(s.title.toLowerCase()));
       return { title: `More for ${title}`, html: listHtml(list), foot: who(), actions: [
-        { label: `Add to ${title}`, primary: true, run: () => { pushUndo(); addCards(board, colId, list, null); renderAll(); toast(`${list.length} cards added`, true); } },
+        { label: `Add to ${title}`, primary: true, run: () => { A.change(() => { addCards(board, colId, list, null); }); toast(`${list.length} cards added`, true); } },
       ] };
     } });
   }
 
-  /* ------------------------------------------------------------ note AI menu */
-  AI.addNoteItems((n) => {
+  /* ------------------------------------------------------------ the note's Plan… choices */
+  AI.addPlanItems((n) => {
     if (['image', 'model3d', 'sketch', 'drawing'].includes(n.type)) return [];
     return [
-      { label: 'Generate subtasks…', icon: 'checklist', action: () => noteSteps(n, false) },
-      { label: 'How-to guide…', icon: 'list', action: () => noteSteps(n, true) },
-      { label: 'Task results…', icon: 'zap', action: () => results(n) },
+      { label: 'Generate subtasks…', about: '2 to 7 concrete steps, as cards, a checklist card or checklist items.', icon: 'checklist', action: () => noteSteps(n, false) },
+      { label: 'How-to guide…', about: 'The same, as a short list of actions.', icon: 'list', action: () => noteSteps(n, true) },
+      { label: 'Task results…', about: 'A draft, examples or a template that does the task.', icon: 'zap', action: () => results(n) },
     ];
   });
 
