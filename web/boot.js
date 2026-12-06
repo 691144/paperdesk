@@ -20,7 +20,7 @@
   const SCRIPTS = [
     // pure cores first: no DOM, no app; every later module may use them at load time
     'files-core.js', 'plan-core.js', 'columns-core.js', 'search-core.js', 'retrieve-core.js', 'markdown.js', 'notelinks-core.js', 'reminder-core.js',
-    'app.js', 'freeboard_features.js', 'config.js',
+    'app.js', 'workspace-file.js', 'pwa-install.js', 'freeboard_features.js', 'config.js',
     'sync-core.js', 'sync-cloud.js', 'sync.js',
     'send-formats.js', 'send-catalog.js', 'send-connectors.js', 'send.js',
     'ai-render.js', 'ai.js', 'look.js',

@@ -1,3 +1,4 @@
+(function () {
 'use strict';
 /* ====================================================================
    PaperDesk — standalone PWA build
@@ -2624,3 +2625,4 @@ window.PaperDeskApp = {
 };
 
 renderAll();
+})();
