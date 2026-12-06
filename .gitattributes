@@ -4,3 +4,5 @@
 *.vbs text eol=crlf
 *.png binary
 *.ico binary
+web/vendor/** binary
+web/fonts/** binary
