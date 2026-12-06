@@ -629,8 +629,11 @@
     K.ensureColumns(board);
     return columnGroups(board, notes);
   };
+  // Only the list-style views show this filter, so only they apply it: the canvas and Kanban always show every column.
+  // Column ids belong to one desk; a filter picked on another desk is ignored here.
   ext.filters.push((n, board) => {
-    if (!pref.colFilter || board.isGroup || board.viewMode === 'kanban') return true;
+    if (!pref.colFilter || board.isGroup || board.viewMode === 'kanban' || board.viewMode === 'freeform') return true;
+    if (pref.colFilter !== '__inbox' && !board.columns?.[pref.colFilter]) return true;
     const c = K.colOf(board, n);
     return pref.colFilter === '__inbox' ? !c : c === pref.colFilter;
   });

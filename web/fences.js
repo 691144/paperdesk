@@ -12,8 +12,10 @@
                   columns (asymmetrical), kept arranged
        Free       move and resize frames yourself; frames can fit their notes
      In Even and Mosaic, notes inside each frame are laid out automatically,
-     and dragging a frame by its title reorders the frames (and the Kanban
-     columns). In Free, dragging the title moves the frame with its notes.
+     and dragging a frame by its title onto another frame reorders the frames
+     (and the Kanban columns). Dragging it elsewhere, or dragging a corner to
+     resize, switches the desk to Free. In Free, dragging the title moves the
+     frame with its notes.
    - Double-click a title to rename; the chevron rolls a frame up to its
      title bar (its notes hide) and down again.
 
@@ -152,6 +154,14 @@
     toast(mode === 'mosaic' ? 'Mosaic: frames share a width, heights follow their notes' : 'Even grid: every frame the same size', true);
   }
 
+  /** Even/Mosaic → Free, keeping every frame where it is (a resize or a free move asks for it). */
+  function goFree(b, why) {
+    b.fenceLayout = 'free';
+    if (b.fenceFit === undefined) b.fenceFit = true;
+    lastSig.delete(b);
+    toast(why === 'resize' ? 'Free layout: frames now keep the size you give them (Frames menu to go back to a grid)' : 'Free layout: frames now stay where you put them (Frames menu to go back to a grid)', true);
+  }
+
   /* ------------------------------------------------------------ show / hide */
   function setOn(v) {
     const b = activeBoard(); if (b.isGroup) return;
@@ -235,12 +245,12 @@
       const f = c.frame; if (!f) return '';
       const h = c.rolled ? HEAD : f.h;
       return `<div class="fence ${c.rolled ? 'rolled' : ''} ${free && f.fixed ? 'fixed' : ''}" data-fence="${esc(c.id)}" style="left:${f.x}px;top:${f.y}px;width:${f.w}px;height:${h}px;--kc:${KB.colHex(c.color)}">
-        <div class="fence-head" data-fence-grip title="${free ? 'Drag to move with its notes' : 'Drag to reorder frames'} · double-click to rename">
+        <div class="fence-head" data-fence-grip title="${free ? 'Drag to move with its notes' : 'Drag onto another frame to reorder, or anywhere else to place it freely'} · double-click to rename">
           <i class="kb-dot"></i><span class="fence-title">${esc(c.title)}</span><span class="kb-count">${counts[c.id] || 0}</span>
           <button type="button" class="ib sm" data-fence-roll aria-label="${c.rolled ? 'Unroll' : 'Roll up'}" title="${c.rolled ? 'Show its notes' : 'Roll up (hide its notes)'}">${icon(c.rolled ? 'chev-r' : 'collapse', 's14')}</button>
           <button type="button" class="ib sm" data-fence-menu aria-label="Frame options" title="Frame options">${icon('more', 's14')}</button>
         </div>
-        ${free && !c.rolled ? '<span class="fence-handle tl" data-fh="tl"></span><span class="fence-handle tr" data-fh="tr"></span><span class="fence-handle bl" data-fh="bl"></span><span class="fence-handle br" data-fh="br"></span>' : ''}
+        ${!c.rolled ? '<span class="fence-handle tl" data-fh="tl"></span><span class="fence-handle tr" data-fh="tr"></span><span class="fence-handle bl" data-fh="bl"></span><span class="fence-handle br" data-fh="br"></span>' : ''}
       </div>`;
     }).join('');
   });
@@ -265,7 +275,7 @@
     if (!g || e.pointerId !== g.pid) return;
     const dx = (e.clientX - g.sx) / g.z, dy = (e.clientY - g.sy) / g.z;
     if (!g.moved && Math.hypot(dx, dy) * g.z < 3) return;
-    if (!g.moved) { pushUndo(); g.moved = true; $('#note-bar')?.classList.remove('show'); g.fence.classList.add('lifted'); }
+    if (!g.moved) { pushUndo(); g.moved = true; if (g.h && auto(g.b)) goFree(g.b, 'resize'); $('#note-bar')?.classList.remove('show'); g.fence.classList.add('lifted'); }
     const f = g.col.frame, o = g.o, min = K.FENCE;
     g.dx = dx; g.dy = dy;
     if (g.reorder) {
@@ -297,8 +307,17 @@
       const rowOf = (c) => Math.round(c.frame.y / 40);
       others.sort((a, b) => rowOf(a) - rowOf(b) || a.frame.x - b.frame.x);
       const before = others.find((c) => { const f = c.frame; const top = f.y, bottom = f.y + fh(c); return cy < top || (cy <= bottom && cx < f.x + f.w / 2); });
+      const order = () => K.columnsOf(d.b).map((c) => c.id).join('|');
+      const was = order();
       K.moveColumn(d.b, d.id, before ? before.id : null);
-      renderAll({ preview: false });
+      const clear = () => { d.fence.style.transform = ''; for (const m of d.ms) if (m.el) m.el.style.transform = ''; };
+      if (order() !== was || Math.hypot(d.dx, d.dy) < 48) { clear(); renderAll({ preview: false }); return; }
+      // Same order (e.g. the first frame dragged further left): place the frame where it was dropped, in Free layout.
+      goFree(d.b, 'move');
+      const f = d.col.frame; const mx = snap(d.o.x + d.dx) - d.o.x, my = snap(d.o.y + d.dy) - d.o.y;
+      d.col.frame = { ...f, x: d.o.x + mx, y: d.o.y + my };
+      for (const m of d.ms) { m.n.x = m.x + mx; m.n.y = m.y + my; }
+      clear(); pushOutLoose(d.b); renderAll({ preview: false });
       return;
     }
     const f = d.col.frame;
