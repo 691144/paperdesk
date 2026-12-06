@@ -72,16 +72,26 @@
   }
 
   /* ---------- change tracker: gives every entity a "last changed" time ---------- */
+  /* A change gets max(this device's clock, newest change it has seen anywhere + 1), a hybrid logical clock.
+     So an edit made after a sync always beats everything that was synced before it, even when this device's
+     clock is behind another device's. Without that, a device whose clock runs fast would win every conflict. */
   class Tracker {
-    constructor(seen = {}) { this.seen = seen; }
+    constructor(seen = {}) {
+      this.seen = seen; this.floor = 0;
+      for (const k in seen) if (seen[k].t > this.floor) this.floor = seen[k].t;
+    }
     stamp(kind, id, entity, now) {
       const h = strHash(key(entity)); const k = kind + ':' + id; const rec = this.seen[k];
-      if (!rec || rec.h !== h) this.seen[k] = { h, t: now };
+      if (!rec || rec.h !== h) { const t = now > this.floor ? now : this.floor + 1; this.floor = t; this.seen[k] = { h, t }; }
       entity._t = this.seen[k].t;
     }
     accept(doc) {
       const seen = {};
-      for (const kind of KINDS) for (const id in doc[kind]) seen[kind + ':' + id] = { h: strHash(key(doc[kind][id])), t: doc[kind][id]._t || 0 };
+      for (const kind of KINDS) for (const id in doc[kind]) {
+        const t = doc[kind][id]._t || 0;
+        seen[kind + ':' + id] = { h: strHash(key(doc[kind][id])), t };
+        if (t > this.floor) this.floor = t;
+      }
       this.seen = seen;
     }
   }
@@ -144,9 +154,13 @@
   }
 
   /* ---------- three-way merge ---------- */
-  function mergeFields(b, l, r) {
-    const lWins = (l._t || 0) > (r._t || 0) || ((l._t || 0) === (r._t || 0) && key(l) >= key(r));
-    const res = {}; const conflicts = [];
+  const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  /* Merges two versions of an object key by key against their common base.
+     Plain objects inside (a desk's columns, a note's meta) merge key by key
+     too, so adding a column on one device and another column elsewhere keeps
+     both. Arrays and values are taken whole. */
+  function mergeObj(b, l, r, lWins, path, conflicts) {
+    const res = {};
     const keys = new Set([...Object.keys(l), ...Object.keys(r)]); keys.delete('_t');
     for (const k of keys) {
       const bv = b ? b[k] : undefined, lv = l[k], rv = r[k];
@@ -154,9 +168,16 @@
       if (canon(lv) === canon(rv)) v = lv;
       else if (b && canon(lv) === canon(bv)) v = rv;
       else if (b && canon(rv) === canon(bv)) v = lv;
-      else { v = lWins ? lv : rv; conflicts.push(k); }
+      else if (isObj(lv) && isObj(rv) && (bv === undefined || isObj(bv))) v = mergeObj(isObj(bv) ? bv : (b ? {} : undefined), lv, rv, lWins, path + k + '.', conflicts);
+      else { v = lWins ? lv : rv; conflicts.push(path + k); }
       if (v !== undefined) res[k] = clone(v);
     }
+    return res;
+  }
+  function mergeFields(b, l, r) {
+    const lWins = (l._t || 0) > (r._t || 0) || ((l._t || 0) === (r._t || 0) && key(l) >= key(r));
+    const conflicts = [];
+    const res = mergeObj(b, l, r, lWins, '', conflicts);
     res._t = Math.max(l._t || 0, r._t || 0);
     return { res, conflicts, loser: lWins ? r : l };
   }
@@ -204,6 +225,12 @@
   /* ---------- sync loop ---------- */
   class ConflictError extends Error { constructor() { super('The cloud copy changed while saving'); this.code = 'conflict'; } }
   class AuthError extends Error { constructor(m) { super(m || 'Sign-in needed'); this.code = 'auth'; } }
+  /** Raised instead of writing when a sync would remove a large share of the notes. */
+  class MassDeleteError extends Error {
+    constructor(removed, total) { super(`This sync would delete ${removed} of ${total} notes. Nothing was changed.`); this.code = 'mass-delete'; this.removed = removed; this.total = total; }
+  }
+  const GUARD_MIN_NOTES = 10, GUARD_SHARE = 0.2, SNAPSHOT_KEEP = 30;
+  const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
 
   /** kv: { get(k), set(k, v) } with JSON values. */
   class SyncEngine {
@@ -211,18 +238,44 @@
       Object.assign(this, { provider, kv, getBoards, applyBoards, blobs, now });
       this.tracker = new Tracker(kv.get('seen') || {});
       this.uploaded = new Set(kv.get('uploaded') || []);
-      this.running = null; this.again = false;
+      this.running = null; this.again = false; this.allowDeletes = false;
     }
-    sync() {
+    /** opts.allowDeletes: let this run remove many notes (the user confirmed it). */
+    sync(opts = {}) {
       if (this.running) { this.again = true; return this.running; }
       this.running = (async () => {
         try {
           let result;
+          this.allowDeletes = !!opts.allowDeletes;
           do { this.again = false; result = await this._once(); } while (this.again);
           return result;
-        } finally { this.running = null; }
+        } finally { this.running = null; this.allowDeletes = false; }
       })();
       return this.running;
+    }
+    /** Snapshots: one copy of the merged sync file per day, the last SNAPSHOT_KEEP days. */
+    listSnapshots() { return (this.kv.get('snapDays') || []).slice().sort().reverse(); }
+    restoreSnapshot(day) {
+      const doc = this.kv.get('snap.' + day);
+      if (!doc) throw new Error('No snapshot for ' + day);
+      this.applyBoards(denormalize(doc, this.getBoards(), this.blobs));
+    }
+    _snapshot(doc) {
+      const day = dayOf(this.now());
+      const days = this.kv.get('snapDays') || [];
+      if (days.includes(day)) return;
+      this.kv.set('snap.' + day, doc);
+      const keep = [day, ...days].sort().reverse();
+      for (const old of keep.slice(SNAPSHOT_KEEP)) this.kv.set('snap.' + old, null);
+      this.kv.set('snapDays', keep.slice(0, SNAPSHOT_KEEP));
+    }
+    /* Counts notes this device still has that the sync would remove, i.e. deleted on another device.
+       Notes deleted here are not counted: deleting them is the user's own action. */
+    _guardDeletes(base, local, merged) {
+      if (this.allowDeletes) return;
+      const before = Object.keys(base.notes || {});
+      const gone = before.filter((id) => local.notes[id] && !merged.notes[id]).length;
+      if (before.length >= GUARD_MIN_NOTES && gone > before.length * GUARD_SHARE) throw new MassDeleteError(gone, before.length);
     }
     async _once() {
       const base = this.kv.get('base');
@@ -233,6 +286,7 @@
         remoteDoc = remote ? remote.doc : null;
         if (remoteDoc) ({ doc: merged, conflicts } = merge3(base, local, remoteDoc));
         else merged = local;
+        if (base) this._guardDeletes(base, local, merged);
         for (const h of refsOf(merged)) {
           if (this.uploaded.has(h) || !this.blobs.has(h)) continue;
           await this.provider.writeBlob(h, this.blobs.get(h)); this.uploaded.add(h);
@@ -247,6 +301,7 @@
         if (v != null) { this.blobs.put(h, v); this.uploaded.add(h); }
       }
       this.kv.set('base', merged);
+      this._snapshot(merged);
       this.kv.set('uploaded', [...this.uploaded]);
       // keep any edits made on this device while the sync was running
       const now2 = await normalize(this.getBoards(), { tracker: this.tracker, blobs: this.blobs, now: this.now() });
@@ -256,9 +311,11 @@
       this.tracker.accept(final);
       this.kv.set('seen', this.tracker.seen);
       if (!sameDoc(final, merged)) this.again = true;
-      return { uploaded, downloaded: changedHere, conflicts };
+      // How far ahead of this device's clock the newest change from anywhere is (another device's clock runs fast).
+      const skewMs = Math.max(0, this.tracker.floor - this.now());
+      return { uploaded, downloaded: changedHere, conflicts, skewMs };
     }
   }
 
-  return { canon, strHash, sha256, normalize, denormalize, merge3, sameDoc, refsOf, BlobStore, Tracker, SyncEngine, ConflictError, AuthError, BLOB_PREFIX, emptyDoc };
+  return { canon, strHash, sha256, normalize, denormalize, merge3, sameDoc, refsOf, BlobStore, Tracker, SyncEngine, ConflictError, AuthError, MassDeleteError, BLOB_PREFIX, emptyDoc };
 });

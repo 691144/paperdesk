@@ -177,3 +177,70 @@ test('first connect of a second device merges both desks instead of replacing on
   await A.engine.sync();
   for (const dev of [A, B]) { assert.ok(find(dev.boards, 'a')); assert.ok(find(dev.boards, 'b')); assert.ok(find(dev.boards, 'c')); }
 });
+
+test('a sync that would delete more than a fifth of the notes pauses and changes nothing until allowed', async () => {
+  const drive = new FakeDrive(); const clock = { t: 1000 };
+  const notes = Array.from({ length: 12 }, (_, i) => note('n' + i));
+  const a = device(drive, [desk('d', clone(notes))], clock);
+  await a.engine.sync();
+  const b = device(drive, [desk('d', clone(notes))], clock);
+  await b.engine.sync();
+  // device b deletes 4 of 12 notes and syncs (33%)
+  b.boards[0].notes = b.boards[0].notes.slice(4); clock.t = 2000;
+  await b.engine.sync();
+  // device a has not seen the deletion yet: its sync must pause, not apply it
+  await assert.rejects(a.engine.sync(), (e) => e.code === 'mass-delete' && e.removed === 4 && e.total === 12);
+  assert.equal(a.boards[0].notes.length, 12);
+  await a.engine.sync({ allowDeletes: true });
+  assert.equal(a.boards[0].notes.length, 8);
+});
+
+test('a small deletion goes through without asking', async () => {
+  const drive = new FakeDrive(); const clock = { t: 1000 };
+  const notes = Array.from({ length: 12 }, (_, i) => note('n' + i));
+  const a = device(drive, [desk('d', clone(notes))], clock);
+  await a.engine.sync();
+  a.boards[0].notes = a.boards[0].notes.slice(1); clock.t = 2000;
+  await a.engine.sync();
+  assert.equal(drive.file.notes.n0, undefined);
+});
+
+test('one snapshot per day, kept for 30 days, and restore brings back an older copy', async () => {
+  const drive = new FakeDrive(); const clock = { t: Date.UTC(2026, 0, 1) };
+  const dev = device(drive, [desk('d', [note('keep'), note('gone')])], clock);
+  await dev.engine.sync();
+  await dev.engine.sync();
+  assert.equal(dev.engine.listSnapshots().length, 1);
+  for (let i = 1; i <= 35; i++) { clock.t = Date.UTC(2026, 0, 1) + i * 86400000; dev.boards[0].notes.push(note('x' + i)); await dev.engine.sync(); }
+  assert.equal(dev.engine.listSnapshots().length, 30);
+  // the oldest kept day (the first two are pruned) has keep, gone and x1..x6
+  const oldest = dev.engine.listSnapshots().at(-1);
+  assert.equal(oldest, '2026-01-07');
+  dev.engine.restoreSnapshot(oldest);
+  const ids = dev.boards[0].notes.map((n) => n.id).sort();
+  assert.deepEqual(ids, ['gone', 'keep', 'x1', 'x2', 'x3', 'x4', 'x5', 'x6']);
+});
+
+test('a device whose clock is far behind still wins with an edit made after it synced', async () => {
+  const drive = new FakeDrive(); const fast = { t: 1_000_000 }, slow = { t: 1000 };
+  const A = device(drive, [desk('d', [note('a', { title: 'v0' })])], fast);
+  await A.engine.sync();
+  const B = device(drive, [desk('d', [])], slow);
+  await B.engine.sync();
+  fast.t += 10; find(A.boards, 'a').title = 'A edit (fast clock)';
+  await A.engine.sync(); await B.engine.sync();
+  assert.equal(find(B.boards, 'a').title, 'A edit (fast clock)');
+  slow.t += 10; find(B.boards, 'a').title = 'B edit (later, slow clock)';   // later in real order, lower on the clock
+  fast.t += 10; find(A.boards, 'a').title = 'A older edit';                  // concurrent with B's, unsynced
+  await B.engine.sync(); await A.engine.sync(); await B.engine.sync();
+  assert.equal(find(A.boards, 'a').title, find(B.boards, 'a').title, 'both end up identical');
+});
+
+test('sync reports how far another device\'s clock runs ahead', async () => {
+  const drive = new FakeDrive(); const fast = { t: 10 * 60 * 1000 }, slow = { t: 1000 };
+  const A = device(drive, [desk('d', [note('a')])], fast);
+  await A.engine.sync();
+  const B = device(drive, [desk('d', [])], slow);
+  const r = await B.engine.sync();
+  assert.ok(r.skewMs >= 9 * 60 * 1000, 'skew reported: ' + r.skewMs);
+});

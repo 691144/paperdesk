@@ -1,0 +1,7 @@
+/* Priority chips and urgency colours for due dates (notes, cards and checklist items). */
+.pri { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1; border: 1px solid var(--line); color: var(--ink-2); background: var(--surface-2); white-space: nowrap; }
+.pri-high { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.pri-medium { color: #9a6700; border-color: color-mix(in srgb, #d99a00 50%, transparent); background: color-mix(in srgb, #d99a00 12%, transparent); }
+.pri-low { color: var(--ink-3); }
+[class*="-due"].soon, .kb-chip.soon { color: #9a6700; }
+[class*="-due"].soon svg, .kb-chip.soon svg { color: #9a6700; }

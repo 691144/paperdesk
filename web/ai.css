@@ -76,3 +76,7 @@
   .ai-3d-stage { height: auto; }
   #ai-status { bottom: 96px; }
 }
+.ai-src { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ai-src h3 { flex: 1 0 100%; margin: 0 0 2px; }
+.ai-src .btn { height: auto; min-height: 32px; padding: 4px 10px; text-align: left; }
+.ai-src .btn small { color: var(--ink-3); margin-left: 4px; }

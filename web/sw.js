@@ -2,11 +2,14 @@
 // next launch. App files are fetched from the network first (falling back to
 // the cache when offline or slow); web fonts and the pinned AI libraries from
 // jsDelivr are cached once. AI model files are cached by the AI code itself.
-const CACHE = 'paperdesk-v12';
+const CACHE = 'paperdesk-v27';
 const LIBS = 'paperdesk-libs-v1';
 const SHELL = [
   './',
   './index.html',
+  './boot.js',
+  './app.js',
+  './app.css',
   './manifest.json',
   './freeboard_features.css',
   './freeboard_features.js',
@@ -28,6 +31,35 @@ const SHELL = [
   './ai-asr-worker.js',
   './ai-llm-worker.js',
   './ai-image-worker.js',
+  './columns-core.js',
+  './tasks.js',
+  './kanban.js',
+  './kanban.css',
+  './fences.js',
+  './izzy-import.js',
+  './ai-tasks.js',
+  './markdown.js',
+  './plan-core.js',
+  './planning.js',
+  './planning.css',
+  './views.js',
+  './views.css',
+  './agenda.js',
+  './agenda.css',
+  './savedviews.js',
+  './search-core.js',
+  './search.js',
+  './retrieve-core.js',
+  './doctext.js',
+  './focus.js',
+  './focus.css',
+  './launch.js',
+  './capture.js',
+  './capture.css',
+  './kanban-phone.js',
+  './kanban-phone.css',
+  './notelinks.js',
+  './notelinks.css',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
@@ -67,8 +99,29 @@ function networkFirst(req, cacheKey) {
   });
 }
 
+// Android share sheet: keep what was shared, then reopen the app, which turns it into notes (launch.js).
+async function handleShare(req) {
+  try {
+    const form = await req.formData();
+    const cache = await caches.open('paperdesk-share');
+    for (const k of await cache.keys()) await cache.delete(k);
+    const files = [];
+    let i = 0;
+    for (const f of form.getAll('files')) {
+      if (!f || typeof f === 'string') continue;
+      const key = './share-file/' + (i++);
+      await cache.put(key, new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream' } }));
+      files.push({ key, name: f.name, type: f.type });
+    }
+    const meta = { title: String(form.get('title') || ''), text: String(form.get('text') || ''), url: String(form.get('url') || ''), files };
+    await cache.put('./share-meta', new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }));
+  } catch (e) { /* open the app anyway */ }
+  return Response.redirect(new URL('./index.html?share=1', self.registration.scope).href, 303);
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
+  if (req.method === 'POST' && new URL(req.url).pathname.endsWith('/share-target')) { event.respondWith(handleShare(req)); return; }
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (req.mode === 'navigate') { event.respondWith(networkFirst(req, './index.html')); return; }
