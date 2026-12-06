@@ -57,10 +57,13 @@
 
   /* ---------- blob store (hash <-> data URL) ---------- */
   class BlobStore {
-    constructor(hash = sha256) { this.hash = hash; this.byHash = new Map(); this.byValue = new Map(); }
+    /* local: { is(value), data(value) } for files this device keeps as short addresses (blob:) instead of text:
+       data(value) gives the data URL (as a promise), so a file is hashed and uploaded as the same text as always. */
+    constructor(hash = sha256, local = null) { this.hash = hash; this.local = local; this.byHash = new Map(); this.byValue = new Map(); }
+    isLocal(value) { return !!this.local && typeof value === 'string' && this.local.is(value); }
     async ref(value) {
       let h = this.byValue.get(value);
-      if (!h) { h = await this.hash(value); this.byValue.set(value, h); this.byHash.set(h, value); }
+      if (!h) { const text = this.isLocal(value) ? await this.local.data(value) : value; h = await this.hash(text); this.byValue.set(value, h); this.byHash.set(h, text); }
       return BLOB_PREFIX + h;
     }
     has(h) { return this.byHash.has(h); }
@@ -124,8 +127,8 @@
         for (const k in n) if (!NOTE_LOCAL_KEYS.includes(k) && n[k] !== undefined) e[k] = clone(n[k]);
         if (e.meta) for (const k of META_LOCAL_KEYS) delete e.meta[k];
         if (blobs) {
-          if (isBlobValue(e.url)) e.url = await blobs.ref(e.url);
-          if (e.meta) for (const k in e.meta) if (isBlobValue(e.meta[k])) e.meta[k] = await blobs.ref(e.meta[k]);
+          if (isBlobValue(e.url) || blobs.isLocal?.(e.url)) e.url = await blobs.ref(e.url);
+          if (e.meta) for (const k in e.meta) if (isBlobValue(e.meta[k]) || blobs.isLocal?.(e.meta[k])) e.meta[k] = await blobs.ref(e.meta[k]);
         }
         e._b = b.id; e._o = i++;
         doc.notes[n.id] = e;

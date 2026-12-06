@@ -1915,19 +1915,19 @@
      ------------------------------------------------------------------ */
   let fileHandle = null;
 
-  function workspacePayload() {
+  async function workspacePayload() {
     return JSON.stringify({
       app: 'PaperDesk',
       version: 2,
       exportedAt: new Date().toISOString(),
       activeId: S.activeId,
       theme: S.theme,
-      boards: S.boards,
+      boards: await App.inlineFiles(S.boards),   // files as text, so the backup stands alone
     }, null, 2);
   }
 
   async function saveWorkspaceToFile() {
-    const json = workspacePayload();
+    const json = await workspacePayload();
     if (window.showSaveFilePicker) {
       try {
         if (!fileHandle) {
@@ -2031,7 +2031,7 @@
       </div>
     `, (dl) => {
       // The JSON copy of everything (files included) is only built when this section is opened.
-      dl.querySelector('[data-json-box]').addEventListener('toggle', (e) => { const ta = dl.querySelector('[name=json]'); if (e.target.open && !ta.value) ta.value = workspacePayload(); });
+      dl.querySelector('[data-json-box]').addEventListener('toggle', (e) => { const ta = dl.querySelector('[name=json]'); if (e.target.open && !ta.value) workspacePayload().then((t) => { ta.value = t; }); });
       window.PDStore?.estimate?.().then((u) => { const el = dl.querySelector('#store-use'); if (u?.usage && el) el.textContent = `Every change is saved on this device as you go. This browser is using ${(u.usage / 1048576).toFixed(1)} MB${u.quota ? ' of about ' + Math.round(u.quota / 1048576) + ' MB' : ''}.`; });
       dl.querySelector('[data-bind-file]').addEventListener('click', async () => {
         fileHandle = null;

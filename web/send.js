@@ -139,7 +139,8 @@
   async function buildItems() {
     const AI = window.PaperDeskAI;
     const extraSvg = (n) => { try { return (n.type === 'chart' ? AI?.chartSvgOf(n) : n.type === 'sketch' ? AI?.sketchSvgOf(n) : '') || ''; } catch { return ''; } };
-    const items = F.buildItems(notesForScope(), { desk: deskName(), types: TYPES, badges: B, inkSvg: inkSvgOf, extraSvg });
+    const notes = await A.inlineFiles(notesForScope());   // attachments are built from the text form of each file
+    const items = F.buildItems(notes, { desk: deskName(), types: TYPES, badges: B, inkSvg: inkSvgOf, extraSvg });
     for (const it of items) it.attachments = await Promise.all(it.attachments.map((a) => (a.ink ? rasterize(a) : a)));
     st.items = items;
   }

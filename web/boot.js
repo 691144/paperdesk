@@ -19,7 +19,7 @@
   const MOVE = (k) => k === 'paperdesk_workspace_v2' || k.startsWith('pd.file.') || /^pd\.sync\.[a-z]+\.(base|seen|uploaded|snapDays|snap\.\d{4}-\d{2}-\d{2})$/.test(k);
   const SCRIPTS = [
     // pure cores first: no DOM, no app; every later module may use them at load time
-    'plan-core.js', 'columns-core.js', 'search-core.js', 'retrieve-core.js', 'markdown.js', 'notelinks-core.js', 'reminder-core.js',
+    'files-core.js', 'plan-core.js', 'columns-core.js', 'search-core.js', 'retrieve-core.js', 'markdown.js', 'notelinks-core.js', 'reminder-core.js',
     'app.js', 'freeboard_features.js', 'config.js',
     'sync-core.js', 'sync-cloud.js', 'sync.js',
     'send-formats.js', 'send-catalog.js', 'send-connectors.js', 'send.js',

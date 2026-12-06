@@ -82,8 +82,13 @@
       if (e.data.type === MSG.ready) {
         answered = true;
         A.save?.();
-        win.postMessage({ type: MSG.data, code, payload: F.workspacePayload() }, APP);
-        say('Sent. Confirm in the new window to finish.');
+        const target = win, sent = code;
+        say('Packing your desks…');
+        Promise.resolve(F.workspacePayload()).then((payload) => {
+          if (code !== sent || win !== target) return;
+          target.postMessage({ type: MSG.data, code: sent, payload }, APP);
+          say('Sent. Confirm in the new window to finish.');
+        });
       } else if (e.data.type === MSG.done) {
         clearTimeout(timer); code = '';
         say(e.data.ok

@@ -124,7 +124,12 @@ function reconcileDue(n) {
  */
 function safeUrl(u, dataKinds = null) {
   const s = String(u ?? '').trim();
-  if (/^https?:\/\//i.test(s) || /^blob:/i.test(s)) return s;
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^blob:/i.test(s)) {
+    // A stored file keeps the type it had as a data URL: the same kind check applies, so a web page saved as a "picture" is not shown.
+    const id = urlId.get(s);
+    return id && dataKinds && !dataKinds.test(String(fileBlob.get(id)?.type || '').toLowerCase()) ? '' : s;
+  }
   const m = /^data:([^;,]*)[;,]/i.exec(s);
   if (m && dataKinds && dataKinds.test(m[1].toLowerCase())) return s;
   return '';
@@ -250,24 +255,80 @@ function normalizeBoards(boards) {
    workspace (an undo step, a save) swaps each one for a short marker and keeps a single shared copy
    of the data: undo steps stay small and a save writes each file to the database only once.
    ------------------------------------------------------------------ */
-const FILE_MIN = 2048, FILE_MARK = '', FILE_KEY = 'pd.file.';
+const FILE_MIN = 2048, FILE_MARK = '\u0001', FILE_KEY = 'pd.file.';
+const PF = window.PDFiles;
+// A file lives in the database as a Blob and in notes as a short blob: address. Text (data URL) form is made only when
+// something needs it (sync, a backup file, an attachment), and when there is no database (private mode) files stay text.
+const fileUrl = new Map();    // id -> blob: address
+const urlId = new Map();      // blob: address -> id
+const fileBlob = new Map();   // id -> Blob
+const fileHead = new Map();   // id -> start of the original data URL, kept for an exact round trip
+const fileStr = new Map();    // id -> data URL (only where Blobs cannot be stored)
 const fileIds = new Map();    // data URL -> id
-const fileData = new Map();   // id -> data URL
-const isFileData = (v) => typeof v === 'string' && v.length >= FILE_MIN && v.startsWith('data:');
-function fileIdOf(str) {
+const useBlobs = () => !!PF && window.PDStore?.status?.().mode === 'idb';
+const isDataFile = (v) => typeof v === 'string' && v.length >= FILE_MIN && v.startsWith('data:');
+const isFileData = (v) => isDataFile(v) || (typeof v === 'string' && urlId.has(v));
+function registerBlob(id, blob) {
+  let u = fileUrl.get(id);
+  if (!u) { u = URL.createObjectURL(blob); fileUrl.set(id, u); urlId.set(u, id); }
+  fileBlob.set(id, blob);
+  return u;
+}
+function idOfData(str) {
   let id = fileIds.get(str);
   if (!id) {
     let h1 = 0x811c9dc5, h2 = 5381;
     for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = (Math.imul(h2, 33) + c) | 0; }
     id = (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36) + str.length.toString(36);
-    fileIds.set(str, id); fileData.set(id, str);
+    fileIds.set(str, id);
   }
   return id;
 }
+/** The id of a file, whether notes hold it as text or as a blob: address; it is made a Blob here the first time. */
+function fileIdOf(str) {
+  if (urlId.has(str)) return urlId.get(str);
+  const id = idOfData(str);
+  if (useBlobs()) { if (!fileUrl.has(id)) { fileHead.set(id, (PF.parseDataUrl(str) || {}).head || ''); registerBlob(id, PF.dataUrlToBlob(str)); } }
+  else fileStr.set(id, str);
+  return id;
+}
+/** What a note shows for a stored file: its blob: address (or its text, when it cannot be a Blob). */
 function fileById(id) {
-  let str = fileData.get(id);
-  if (str == null) { str = window.PDStore?.get(FILE_KEY + id); if (typeof str === 'string') { fileIds.set(str, id); fileData.set(id, str); } }
-  return typeof str === 'string' ? str : '';
+  if (fileUrl.has(id)) return fileUrl.get(id);
+  if (fileStr.has(id)) return fileStr.get(id);
+  const v = window.PDStore?.get(FILE_KEY + id);
+  if (typeof Blob === 'function' && v instanceof Blob) return registerBlob(id, v);
+  if (typeof v !== 'string') return '';
+  if (useBlobs()) {   // saved by an older version as text: it becomes a Blob now, and is stored as one
+    const u = registerBlob(id, PF.dataUrlToBlob(v)); fileHead.set(id, (PF.parseDataUrl(v) || {}).head || '');
+    window.PDStore.set(FILE_KEY + id, fileBlob.get(id));
+    return u;
+  }
+  fileIds.set(v, id); fileStr.set(id, v);
+  return v;
+}
+/** Swaps data URLs held by notes for their blob: addresses, in place (called when saving). */
+function adoptFiles(o) {
+  if (!o || typeof o !== 'object') return;
+  for (const k of Object.keys(o)) {
+    const v = o[k];
+    if (typeof v === 'string') { if (isDataFile(v)) { const id = fileIdOf(v); if (fileUrl.has(id)) o[k] = fileUrl.get(id); } }
+    else adoptFiles(v);
+  }
+}
+/** The text form (data URL) of a file address; anything else comes back as it is. */
+async function fileDataUrl(u) {
+  const id = typeof u === 'string' ? urlId.get(u) : null;
+  if (!id) return u;
+  return PF.blobToDataUrl(fileBlob.get(id) || await (await fetch(u)).blob(), fileHead.get(id));
+}
+/** A copy of boards (or anything made of plain values) with every file address turned into its data URL. */
+async function inlineFiles(value) {
+  const map = new Map();
+  const find = (o) => { if (!o || typeof o !== 'object') return; for (const k of Object.keys(o)) { const v = o[k]; if (typeof v === 'string') { if (urlId.has(v)) map.set(v, null); } else find(v); } };
+  find(value);
+  for (const u of map.keys()) map.set(u, await fileDataUrl(u));
+  return JSON.parse(JSON.stringify(value, (k, v) => (typeof v === 'string' && map.has(v) ? map.get(v) : v)));
 }
 /** JSON.stringify replacer: files become markers; `used` collects their ids. */
 const packFiles = (used) => (k, v) => { if (k === 'blobUrl') return undefined; if (!isFileData(v)) return v; const id = fileIdOf(v); used?.add(id); return FILE_MARK + id; };
@@ -328,12 +389,13 @@ function writeNow() {
   };
   if (window.PDStore) {
     const used = new Set();
+    if (useBlobs()) adoptFiles(S.boards);   // pictures and recordings just added become Blobs
     const text = JSON.stringify(data, packFiles(used));
     if (text === lastWritten) return;          // nothing changed (a redraw that only selected or looked at something)
     lastWritten = text;
     // Files go to their own records, once; records nothing refers to any more are dropped. One batch, so never half-saved.
     const newFiles = {};
-    for (const id of used) if (!persistedFiles.has(id)) { window.PDStore.set(FILE_KEY + id, fileData.get(id)); persistedFiles.add(id); newFiles[id] = fileData.get(id); }
+    for (const id of used) if (!persistedFiles.has(id)) { const val = fileBlob.get(id) ?? fileStr.get(id); window.PDStore.set(FILE_KEY + id, val); persistedFiles.add(id); newFiles[id] = val; }
     for (const id of [...persistedFiles]) if (!used.has(id)) { window.PDStore.set(FILE_KEY + id, null); persistedFiles.delete(id); }
     window.PDStore.set(STORE_KEY, JSON.parse(text));
     tellOtherWindows(newFiles);
@@ -357,8 +419,10 @@ winChannel?.addEventListener('message', (e) => {
   const { boards, files } = e.data || {};
   if (typeof boards !== 'string') return;
   for (const [id, str] of Object.entries(files || {})) {
-    if (typeof str !== 'string') continue;
-    fileIds.set(str, id); fileData.set(id, str); persistedFiles.add(id);   // the other window already stored it
+    if (typeof Blob === 'function' && str instanceof Blob) registerBlob(id, str);
+    else if (typeof str === 'string') { fileIds.set(str, id); fileStr.set(id, str); }
+    else continue;
+    persistedFiles.add(id);   // the other window already stored it
   }
   if (boards === snapshot()) return;
   clearTimeout(saveTimer); saveTimer = 0;
@@ -2539,7 +2603,7 @@ window.PaperDeskApp = {
   select, setSelection, selectedIds, deleteNotes, commitEdit, startEdit, switchTo, setTool, setViewGroup,
   openPreview, closePreview, stepPreview, maximize, restoreMax, toggleTidy,
   toast, showMenu, closeMenu, menuOpen, openDialog, promptText, confirmDialog, closeDesk, duplicateDesk, normalizeBoards,
-  linkDialog, editLinkDialog, newDesk, deskMenu, deskSheet, faviconOf, safeUrl, fileSlug, hasBadge, badgesOf, chipsOf, plainTags, setBadge, BADGE_TAGS, TAG_BADGES,
+  linkDialog, editLinkDialog, newDesk, deskMenu, deskSheet, faviconOf, safeUrl, fileDataUrl, inlineFiles, isFileUrl: (u) => urlId.has(u), fileSlug, hasBadge, badgesOf, chipsOf, plainTags, setBadge, BADGE_TAGS, TAG_BADGES,
   ext, subtitle, chipHtml, typeBodyOf: (n) => typeBody(n), noteContext,
   addFilesNow: (files, at) => addFiles(files, at), pickFiles: () => pickFiles(), viewerInfoNow: () => viewerInfo,
   getInstallPrompt: () => installPrompt,

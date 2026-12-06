@@ -23,7 +23,7 @@
   const provider = () => (st.type ? Cloud.providers[st.type] : null);
   const connected = () => !!provider()?.connected;
   function makeEngine() {
-    st.engine = st.type ? new Core.SyncEngine({ provider: Cloud.providers[st.type], kv: kvFor(st.type), getBoards: () => S.boards, applyBoards, flush: () => A.flushSave() }) : null;
+    st.engine = st.type ? new Core.SyncEngine({ provider: Cloud.providers[st.type], kv: kvFor(st.type), getBoards: () => S.boards, applyBoards, blobs: new Core.BlobStore(undefined, { is: A.isFileUrl, data: A.fileDataUrl }), flush: () => A.flushSave() }) : null;
   }
   const newId = () => 'n_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
