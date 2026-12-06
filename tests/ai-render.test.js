@@ -121,3 +121,11 @@ test('audio splits at quiet moments and finds phrase ends', () => {
   assert.ok(R.phraseCut(tone(21, 0.3), rate, { maxSec: 20 }) > 0, 'long speech is cut anyway');
   assert.equal(R.fmtTime(75.9), '01:15');
 });
+
+test('ai-render joins its parts: every helper comes from exactly one part', () => {
+  const parts = ['text', 'chart', 'ink', 'scene', 'audio', 'cloud'].map((p) => require(`../web/ai-render-${p}.js`));
+  const seen = new Map();
+  for (const p of parts) for (const k of Object.keys(p)) { assert.ok(!seen.has(k), `${k} is in two parts`); seen.set(k, p[k]); }
+  assert.deepEqual(Object.keys(R).sort(), [...seen.keys()].sort());
+  for (const [k, v] of seen) assert.equal(R[k], v, k);
+});
