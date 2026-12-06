@@ -20,8 +20,11 @@ test('bullet, numbered and checkbox lists', () => {
   assert.equal(md('- one\n- two'), '<ul><li>one</li><li>two</li></ul>');
   assert.equal(md('1. first\n2. second'), '<ol><li>first</li><li>second</li></ol>');
   const tasks = md('- [ ] open\n- [x] done');
-  assert.match(tasks, /<li class="md-task"><input type="checkbox" disabled> <span>open<\/span><\/li>/);
-  assert.match(tasks, /<li class="md-task done"><input type="checkbox" disabled checked>/);
+  assert.match(tasks, /<li class="md-task"><input type="checkbox" disabled aria-label="open"> <span>open<\/span><\/li>/);
+  assert.match(tasks, /<li class="md-task done"><input type="checkbox" disabled checked aria-label="done">/);
+  // the tick box is named after its task, as plain text (screen readers said only "checkbox")
+  assert.match(md('- [ ] **Buy** milk & [[Eggs]]'), /aria-label="Buy milk &amp; Eggs"/);
+  assert.match(md('- [ ] say "hi" <b>'), /aria-label="say &quot;hi&quot; &lt;b&gt;"/);
 });
 
 test('fenced code keeps its text literal', () => {

@@ -95,7 +95,15 @@
     });
   }
 
-  async function flush() {
+  /* Writes run one after another, and flush() resolves only when everything set before it is written: a caller
+     that awaits it (sync recording its base, a reload) must not go on while an earlier write is still running. */
+  let writing = Promise.resolve();
+  function flush() {
+    const run = writing.then(flushOnce, flushOnce);
+    writing = run.catch(() => {});
+    return run;
+  }
+  async function flushOnce() {
     flushTimer = 0;
     if (!pending.size) return;
     const entries = [...pending.entries()]; pending.clear();

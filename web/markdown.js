@@ -120,7 +120,7 @@
       else if (hr) { endBlocks(); out.push('<hr>'); }
       else if (task) {
         const done = task[1] !== ' ';
-        listItem('ul', indent, 1, `<li class="md-task${done ? ' done' : ''}"><input type="checkbox" disabled${done ? ' checked' : ''}> <span>${il(task[2])}</span>`);
+        listItem('ul', indent, 1, `<li class="md-task${done ? ' done' : ''}"><input type="checkbox" disabled${done ? ' checked' : ''} aria-label="${esc(task[2].replace(/[*_`~]|\[\[|\]\]/g, '').trim())}"> <span>${il(task[2])}</span>`);
       }
       else if (ul) listItem('ul', indent, 1, `<li>${il(ul[1])}`);
       else if (ol) listItem('ol', indent, +ol[1], `<li>${il(ol[2])}`);

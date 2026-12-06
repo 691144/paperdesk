@@ -47,7 +47,7 @@
           <div class="pd-cl-item" data-ti="${i}">
             <div class="pd-cl-row ${t.done ? 'done' : ''}">
               <span class="pd-cl-grip" data-task-grip="${i}" title="Drag to reorder, or out onto the paper to make a card">${icon('grip', 's12')}</span>
-              <input type="checkbox" data-task="${i}" ${t.done ? 'checked' : ''}/>
+              <input type="checkbox" data-task="${i}" ${t.done ? 'checked' : ''} aria-label="Done: ${esc(t.title || `item ${i + 1}`)}"/>
               <input class="pd-task-in" data-task-edit="${i}" value="${esc(t.title)}" placeholder="Task item…"/>
               <button class="pd-task-more" data-task-more="${i}" title="Item options" aria-label="Item options">${icon('more', 's12')}</button>
               <button class="pd-task-del" data-task-del="${i}" title="Remove item" aria-label="Remove item">×</button>
@@ -55,7 +55,7 @@
             ${metaHtml(t, 'pd-cl')}
             ${subs(t).map((s, j) => `
               <div class="pd-cl-row sub ${s.done ? 'done' : ''}">
-                <input type="checkbox" data-sub="${i}.${j}" ${s.done ? 'checked' : ''}/>
+                <input type="checkbox" data-sub="${i}.${j}" ${s.done ? 'checked' : ''} aria-label="Done: ${esc(s.title || `subtask ${j + 1}`)}"/>
                 <input class="pd-task-in" data-sub-edit="${i}.${j}" value="${esc(s.title)}" placeholder="Subtask…"/>
                 <button class="pd-task-del" data-sub-del="${i}.${j}" title="Remove subtask" aria-label="Remove subtask">×</button>
               </div>`).join('')}
@@ -79,7 +79,7 @@
         ${metaHtml(t, 'vt')}
         ${subs(t).map((s, j) => `
           <div class="vsub ${s.done ? 'done' : ''}">
-            <input type="checkbox" data-vsub="${i}.${j}" ${s.done ? 'checked' : ''}/>
+            <input type="checkbox" data-vsub="${i}.${j}" ${s.done ? 'checked' : ''} aria-label="Done: ${esc(s.title || `subtask ${j + 1}`)}"/>
             <input class="vsub-in" data-vsub-edit="${i}.${j}" value="${esc(s.title)}" placeholder="Subtask…"/>
             <button class="ib sm" data-vsub-del="${i}.${j}" title="Remove subtask" aria-label="Remove subtask">×</button>
           </div>`).join('')}

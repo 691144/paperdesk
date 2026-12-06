@@ -112,7 +112,7 @@
       if (handled || e.origin !== req.from || e.source !== opener || !e.data || e.data.code !== req.code || e.data.type !== MSG.data) return;
       handled = true;
       let ok = false;
-      try { ok = !!(await F.restoreWorkspaceJson(String(e.data.payload || ''), 'your desks from the old address')); } catch { ok = false; }
+      try { ok = !!(await F.restoreWorkspaceJson(String(e.data.payload || ''), 'Your desks from the old address', 'Bring your desks from the old address?')); } catch { ok = false; }
       try { opener.postMessage({ type: MSG.done, code: req.code, ok }, req.from); } catch { /* the old window was closed */ }
       if (ok) A.toast('Your desks are here. Sign in to sync and add any AI keys again on this address.');
     });

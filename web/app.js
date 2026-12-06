@@ -796,7 +796,7 @@ function chipHtml(id, extra = '') { const b = B[id]; return `<span class="chip t
 /* The note features (freeboard-render.js) draw every note type on the canvas, from the facts in note-facts.js.
    This plain fallback shows a note's text (and a checklist's tasks) for a type nobody draws, or if they failed to load. */
 function typeBody(n) {
-  if (n.type === 'checklist') return `<div>${n.tasks.map((t, i) => `<label class="task ${t.done ? 'done' : ''}"><input type="checkbox" data-task="${i}" ${t.done ? 'checked' : ''}/><span>${esc(t.title)}</span></label>`).join('')}</div>`;
+  if (n.type === 'checklist') return `<div>${n.tasks.map((t, i) => `<label class="task ${t.done ? 'done' : ''}"><input type="checkbox" data-task="${i}" ${t.done ? 'checked' : ''} aria-label="Done: ${esc(t.title || `item ${i + 1}`)}"/><span>${esc(t.title)}</span></label>`).join('')}</div>`;
   return `<div class="body">${esc(n.body)}</div>`;
 }
 
@@ -1472,6 +1472,9 @@ function openDialog(html, mount) {
   fresh.removeAttribute('open'); fresh.className = '';
   d.replaceWith(fresh); d = fresh;
   d.innerHTML = `<form method="dialog" class="dlg">${html}</form>`;
+  // Screen readers announce the dialog by its heading.
+  const h = d.querySelector('h2');
+  if (h) { h.id = h.id || 'dlg-title'; d.setAttribute('aria-labelledby', h.id); } else d.removeAttribute('aria-labelledby');
   d.returnValue = '';
   // Enter in a one-line field presses the primary button (the browser would press the first one: Cancel).
   d.onkeydown = (e) => {

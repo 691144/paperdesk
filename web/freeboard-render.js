@@ -119,7 +119,7 @@
           <div class="pd-cl-wrap">
             ${n.tasks.map((t, i) => `
               <div class="pd-cl-row ${t.done ? 'done' : ''}">
-                <input type="checkbox" data-task="${i}" ${t.done ? 'checked' : ''}/>
+                <input type="checkbox" data-task="${i}" ${t.done ? 'checked' : ''} aria-label="Done: ${esc(t.title || `item ${i + 1}`)}"/>
                 <input class="pd-task-in" data-task-edit="${i}" value="${esc(t.title)}" placeholder="Task item…"/>
                 <button class="pd-task-del" data-task-del="${i}" title="Remove item" aria-label="Remove item">×</button>
               </div>

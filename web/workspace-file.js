@@ -104,14 +104,14 @@
   }
 
   /** Replaces the desks with a workspace file's, after asking. Returns true when they were replaced. */
-  async function restoreWorkspaceJson(rawText, label = 'backup') {
+  async function restoreWorkspaceJson(rawText, label = 'backup', title = 'Replace your desks with this file?') {
     let data;
     try {
       data = JSON.parse(rawText);
       if (!Array.isArray(data.boards) || !data.boards.length || !data.boards.every((b) => b && typeof b === 'object')) throw new Error('Invalid');
     } catch { toast('Could not read that PaperDesk workspace file'); return false; }
     const notes = data.boards.reduce((n, b) => n + (Array.isArray(b.notes) ? b.notes.length : 0), 0);
-    if (!(await App.confirmDialog('Replace your desks with this file?', `“${label}” has ${data.boards.length} desk${data.boards.length === 1 ? '' : 's'} and ${notes} note${notes === 1 ? '' : 's'}. Everything on this device is replaced. You can undo until the app is reloaded.`, 'Replace', true))) return false;
+    if (!(await App.confirmDialog(title, `“${label}” has ${data.boards.length} desk${data.boards.length === 1 ? '' : 's'} and ${notes} note${notes === 1 ? '' : 's'}. Everything on this device is replaced. You can undo until the app is reloaded.`, 'Replace', true))) return false;
     pushUndo();
     S.sel = null; S.multi.clear();
     App.replaceBoards(data.boards, { activeId: data.activeId, keepViews: false });
@@ -181,7 +181,7 @@
       });
       dl.querySelector('[data-dl]').addEventListener('click', () => saveWorkspaceToFile());
       dl.querySelector('[data-restore]').addEventListener('click', () => {
-        restoreWorkspaceJson(jsonVal(), 'JSON editor');
+        restoreWorkspaceJson(jsonVal(), 'JSON editor', 'Replace your desks with this JSON?');
       });
     });
     return d;
