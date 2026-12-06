@@ -286,6 +286,7 @@ Push the change and the site updates in a minute or two (see [Hosting](#hosting)
 | `web/move.js` | At the old address: the "PaperDesk has moved" banner and the hand-over of desks to the new one |
 | `web/vendor/`, `web/fonts/` | Third-party libraries and the Geist fonts, copied by `tools/vendor.mjs`; `vendor/manifest.json` lists every file with its SHA-256 |
 | `tools/screenshots.mjs`, `docs/screenshots/` | The README screenshots, taken with headless Edge or Chrome |
+| `tools/device-checks.mjs` | Checks in a real browser engine that unit tests cannot make: touch, the sign-in window, the accessibility tree, permissions, the move, Trello (see below) |
 | `tools/vendor.mjs` | Copies the libraries and fonts from npm at pinned versions (see [Third-party code](#third-party-code)) |
 | `vercel.json` | Hosting: serves `web/`, runs the tests before each deploy, sends the security headers |
 | `web/sw.js` | Offline support; app files load network-first so updates arrive on the next launch |
@@ -328,6 +329,17 @@ Mouse and touch: the scroll wheel zooms around the cursor; drag on empty paper t
 ```bash
 node --test tests/*.test.js
 ```
+
+With the local server running (below), `node tools/device-checks.mjs` drives headless Edge or Chrome over the DevTools protocol, with nothing to install. It checks what unit tests cannot reach, each check in a browser of its own with an empty temporary profile:
+
+- `touch`: Kanban on a phone, with real touch events: swipes scroll, a long press drags, cards drop in columns, and the board scrolls at the edge.
+- `signin`: renewing a Google sign-in in a small window, with Google played locally (no account needed).
+- `a11y`: roles and names in the accessibility tree (menus, Kanban, dialogs, the reminder alert, Focus mode), and no unnamed controls.
+- `permissions`: a reminder notification through the service worker, a voice memo with the fake microphone, and the screen snipper with the fake screen picker.
+- `move`: the hand-over from the old address, with two local addresses playing the two sites.
+- `trello`: one request with a made-up key, to confirm Trello accepts the Authorization header from a web page.
+
+Name checks to run only those (`node tools/device-checks.mjs a11y move`), give another address to test a deployment, and set `PD_SHOTS` to a folder to save screenshots. They do not replace checks on real phones, with screen readers, or with real accounts.
 
 To run from this folder without the hosted site:
 
