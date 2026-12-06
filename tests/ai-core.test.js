@@ -165,3 +165,40 @@ test('sampleBuffer grows without losing samples and hands out the start', () => 
   assert.deepEqual(Array.from(b.take(10)), [4, 5, 6, 7]);
   assert.equal(b.length, 0);
 });
+
+test('num: Greek and European formats, signs, units, and values that are not numbers', () => {
+  const cases = [
+    ['1.234,56', 1234.56], ['1,234.56', 1234.56], ['1 234', 1234], ['1.234.567', 1234567], ['950,5', 950.5], ['1,200', 1200],
+    ['€850', 850], ['12 %', 12], ['−3', -3], ['–7,5', -7.5], ['(abc)', 0], ['', 0], [null, 0], [undefined, 0], [NaN, 0], [Infinity, 0], [-Infinity, 0],
+    ['χίλια', 0], ['Σύνολο: 2.500,00 €', 2500], ['3,', 3], ['7.', 7],
+  ];
+  for (const [input, want] of cases) assert.equal(R.num(input), want, String(input));
+});
+
+test('num: absurd magnitudes are clamped to something a chart can draw', () => {
+  for (const v of [1e300, -1e300, Number.MAX_VALUE, '9'.repeat(400), '1e999']) {
+    const n = R.num(v);
+    assert.ok(Number.isFinite(n), String(v).slice(0, 12));
+    assert.ok(Math.abs(n) <= 1e15, String(v).slice(0, 12));
+  }
+});
+
+test('chartSvg: huge, NaN, negative and Greek-formatted values draw without NaN, Infinity or exponents', () => {
+  const nasty = [1e300, 'NaN', null, undefined, '1.234,56', -5, '∞', '2.000.000,5', Number.MAX_VALUE];
+  for (const type of R.CHART_TYPES) {
+    const svg = R.chartSvg({ type, labels: nasty.map((_, i) => 'Ετικέτα ' + i), series: [{ name: 'Τιμές', values: nasty }, { name: 'B', values: nasty.slice().reverse() }] });
+    assert.doesNotMatch(svg, /NaN|Infinity|undefined|null|e\+\d/, type);
+    assert.match(svg, /^<svg/, type);
+  }
+  const greek = R.normalizeChart({ type: 'bar', labels: ['Ιαν', 'Φεβ'], series: [{ name: 'Έσοδα', values: ['1.234,5', '2.000,00'] }] });
+  assert.deepEqual(greek.series[0].values, [1234.5, 2000]);
+  assert.equal(R.num('3.141'), 3.141, 'a lone dot group stays a decimal point');
+});
+
+test('chartSvg: empty, one-point and all-negative charts', () => {
+  for (const spec of [{}, { type: 'line', labels: [], series: [] }, { type: 'line', labels: ['a'], series: [{ name: 'v', values: [5] }] },
+    { type: 'bar', labels: ['a', 'b'], series: [{ name: 'v', values: [-3, -9] }] }, { type: 'pie', labels: ['a', 'b'], series: [{ name: 'v', values: [-3, 9] }] }]) {
+    const svg = R.chartSvg(spec);
+    assert.doesNotMatch(svg, /NaN|Infinity/, JSON.stringify(spec).slice(0, 50));
+  }
+});

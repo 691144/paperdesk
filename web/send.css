@@ -1,7 +1,6 @@
 /* PaperDesk — Send to */
 #send-dlg { width: min(760px, calc(100vw - 24px)); max-height: min(88vh, 900px); padding: 0; overflow: hidden; }
 #send-dlg[open] { display: flex; }
-#send-dlg::backdrop { background: rgba(20, 18, 14, .32); }
 .sd { display: flex; flex-direction: column; width: 100%; max-height: inherit; min-height: 0; }
 .sd-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px 12px; border-bottom: 1px solid var(--line); flex: none; }
 .sd-head h2 { margin: 0; font-size: 17px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -136,7 +136,6 @@
   const COMBINE = { key: 'combine', label: 'How to send', type: 'choice', def: 'each', choices: [['each', 'One per note'], ['one', 'All notes together']] };
   const SPLIT = { key: 'split', label: 'Checklist items', type: 'choice', def: 'steps', choices: [['steps', 'Keep inside each task'], ['tasks', 'Make each item its own task']] };
   const TAGS = { key: 'tags', label: 'Badges', type: 'choice', def: 'off', choices: [['off', 'Leave out'], ['on', 'Add as labels / tags']] };
-  const PROXY_NOTE = (name) => `${name} may refuse requests from web apps (CORS); it then needs a relay (proxy) in between. If sending fails, use the CSV route, or send through Zapier or Make, which act as that relay.`;
 
   /* ================================================================ Microsoft */
   const C = {};
@@ -419,7 +418,7 @@
   const CU = 'https://api.clickup.com/api/v2';
   const cuH = (cfg) => ({ Authorization: String(cfg.token || '').trim() });
   C.clickup = {
-    name: 'ClickUp', auth: 'token', beta: true, note: PROXY_NOTE('ClickUp'),
+    name: 'ClickUp', auth: 'token',
     steps: ['In ClickUp open your avatar → Settings → Apps and generate a personal API token (starts with pk_).', 'Paste it below and choose the list.'],
     fields: [
       { key: 'token', label: 'API token', type: 'password', required: true },
@@ -452,7 +451,7 @@
   const MO = 'https://api.monday.com/v2';
   const mo = (cfg, query, variables) => http(MO, jsonOpts('POST', { query, variables }, { Authorization: String(cfg.token || '').trim() })).then((j) => { if (j.errors?.length || j.error_message) throw new SendError(j.errors?.[0]?.message || j.error_message, 'http'); return j.data; });
   C.monday = {
-    name: 'monday.com', auth: 'token', beta: true, note: PROXY_NOTE('monday.com'),
+    name: 'monday.com', auth: 'token',
     steps: ['In monday.com open your avatar → Developers → My access tokens, and copy the token.', 'Paste it below and choose the board.'],
     fields: [
       { key: 'token', label: 'Access token', type: 'password', required: true },

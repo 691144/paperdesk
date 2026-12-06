@@ -198,8 +198,14 @@ kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--ink-3); pa
 #links, #ink, #ink-top { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 /* Desk themes keep their colour in both app themes, so the default "Ink" pen follows the desk, not the theme:
    dark on light desks, light on dark desks. Other desks fall back to the theme's ink. */
-#viewport:is([data-desk="wood"], [data-desk="cork"], [data-desk="glass"], [data-desk="linen"]) { --desk-ink: #1C1B18; }
-#viewport:is([data-desk="leather"], [data-desk="chalk"], [data-desk="blueprint"]) { --desk-ink: #F4F1EA; }
+#viewport:is([data-desk="wood"], [data-desk="cork"], [data-desk="glass"], [data-desk="linen"]),
+#viewport:is([data-desk="wood"], [data-desk="cork"], [data-desk="glass"], [data-desk="linen"]) ~ #empty { --desk-ink: #1C1B18; }
+#viewport:is([data-desk="leather"], [data-desk="chalk"], [data-desk="blueprint"]),
+#viewport:is([data-desk="leather"], [data-desk="chalk"], [data-desk="blueprint"]) ~ #empty { --desk-ink: #F4F1EA; }
+/* Text and outlines drawn straight on a desk follow the same colour: the Glass and Linen desks are light in the
+   dark theme (and Leather, Chalkboard and Blueprint are dark in the light theme), where the theme's ink vanished. */
+#viewport[data-desk] ~ #empty, #viewport[data-desk] ~ #empty h2 { color: var(--desk-ink, var(--ink)); }
+#viewport[data-desk] #fences .fence { --kc-edge: var(--desk-ink, var(--ink-3)); border-color: color-mix(in srgb, var(--kc) 55%, var(--kc-edge)); }
 #viewport[data-desk] :is(#ink, #ink-top) [stroke="#1C1B18"] { stroke: var(--desk-ink, var(--ink)); }
 #viewport[data-desk] :is(#ink, #ink-top) [fill="#1C1B18"] { fill: var(--desk-ink, var(--ink)); }
 

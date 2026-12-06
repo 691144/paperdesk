@@ -182,7 +182,8 @@
       }
       case 'appShortcut': return `<div class="kb-site">${icon('zap', 's14')}<span>${esc(n.url || n.body)}</span></div>`;
       case 'iconStamp': return `<div class="kb-media empty">${icon('bulb')}</div>`;
-      default: return textBody(n.body);
+      // A text note's body is Markdown, as on the canvas and in Quick Look.
+      default: return n.type === 'text' && n.body && window.PDMarkdown ? `<div class="kb-text md">${window.PDMarkdown.md(n.body)}</div>` : textBody(n.body);
     }
   }
   function cardHtml(n, board, group) {

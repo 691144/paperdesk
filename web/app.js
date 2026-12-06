@@ -1629,7 +1629,7 @@ function pickFiles() {
   inp.click();
 }
 function addFiles(files, at) {
-  if (!files.length) return;
+  if (!files.length) return Promise.resolve();
   const c = at || viewCenter();
   files.forEach((f, i) => {
     const type = /pdf$/i.test(f.name) ? 'pdf' : /^video\//.test(f.type) ? 'video' : /^audio\//.test(f.type) ? 'audio' : /^image\//.test(f.type) ? 'screenClip' : 'fileAttachment';

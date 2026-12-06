@@ -1380,9 +1380,14 @@
       const s = off.createBufferSource(); s.buffer = full; s.connect(off.destination); s.start();
       return (await off.startRendering()).getChannelData(0);
     }
-    if (ab.numberOfChannels === 1) return ab.getChannelData(0);
-    const out = new Float32Array(ab.length), k = 1 / ab.numberOfChannels;
-    for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < d.length; i++) out[i] += d[i] * k; }
+    // The mix goes into the first channel's own memory (no second full-length copy); once the other channels
+    // are let go, only that one channel stays alive: about 230 MB for an hour of speech. (A compressed file
+    // cannot be decoded piece by piece with Web Audio, so the whole recording is decoded at once.)
+    const out = ab.getChannelData(0), k = 1 / ab.numberOfChannels;
+    if (ab.numberOfChannels > 1) {
+      for (let i = 0; i < out.length; i++) out[i] *= k;
+      for (let c = 1; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < d.length; i++) out[i] += d[i] * k; }
+    }
     return out;
   }
   const noteEl = (n) => $(`.note[data-id="${CSS.escape(String(n.id))}"] .pd-inline-body`);

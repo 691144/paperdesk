@@ -39,17 +39,6 @@
     return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
-  const allNotes = () => (A.S?.boards || []).flatMap((b) => b.notes || []);
-  /* Adds files, then waits (up to 15 s) until their contents, read in the background, are in the new notes. */
-  async function addFilesAndWait(files) {
-    const before = new Set(allNotes().map((n) => n.id));
-    A.addFilesNow(files);
-    for (let waited = 0; waited < 15000; waited += 250) {
-      const fresh = allNotes().filter((n) => !before.has(n.id));
-      if (fresh.length >= files.length && fresh.every((n) => n.meta?.dataUrl)) return;
-      await new Promise((r) => setTimeout(r, 250));
-    }
-  }
 
   let busy = null;
   /** Turns every waiting share into notes. Returns how many items were added. */
@@ -76,7 +65,7 @@
         if (n) { A.addNote(n); count++; }
         count += files.length;
         if (count) toast(`Added ${count} shared item${count === 1 ? '' : 's'} to your desk`);
-        if (files.length) await addFilesAndWait(files);
+        if (files.length) await A.addFilesNow(files);   // settles once the files' contents are in their notes
         await A.flushSave?.();   // saved before the share is removed
         added += count;
       }

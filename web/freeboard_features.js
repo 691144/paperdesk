@@ -877,10 +877,13 @@
 
   /** Files up to this size are stored with their note; larger ones keep only their name. */
   const FILE_LIMIT = 25 * 1024 * 1024;
+  /** Adds a note for each file. Returns a promise that settles once every file's contents are in its note
+      (callers that need them, like the share target, wait on it; others ignore it). */
   function handleEnhancedFiles(files, at) {
-    if (!files || !files.length) return;
+    if (!files || !files.length) return Promise.resolve();
     const c = at || viewCenter();
     pushUndo();   // all the files dropped at once are one undo step
+    const reads = [];
     files.forEach((f, i) => {
       const kind = detectDocKind(f.name, f.type);
       const type = kind === 'pdf' ? 'pdf'
@@ -914,6 +917,7 @@
       const live = () => findNote(note.id);   // undo or a sync may replace the note object while the file is read
       if (f.size <= FILE_LIMIT) {
         const reader = new FileReader();
+        reads.push(new Promise((done) => { reader.addEventListener('loadend', done); }));
         reader.onerror = () => toast(`Could not read “${f.name}”`);
         reader.onload = () => {
           const target = live(); if (!target) return;
@@ -943,6 +947,7 @@
       }
     });
     toast(files.length === 1 ? `Added "${files[0].name}"` : `${files.length} files added to desk`, true);
+    return Promise.all(reads).then(() => undefined);
   }
 
   /* ------------------------------------------------------------------

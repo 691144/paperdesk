@@ -158,11 +158,19 @@
 
   /* flavor: 'generic' (☐ characters, inline images), 'onenote' (data-tag to-dos, images by part name),
      'enml' (Evernote: <en-todo/> and <en-media/>) */
+  // Note text is Markdown: the plain HTML export (and the standalone page) show it formatted. The services with
+  // their own restricted HTML (OneNote, Evernote) keep plain paragraphs.
+  let MD = null;
+  try { MD = typeof module === 'object' && module.exports ? require('./markdown.js') : (typeof self !== 'undefined' ? self.PDMarkdown : null); } catch { MD = null; }
+  const mdHtml = (text) => MD.md(text).replace(/<a class="wikilink[^>]*>([^<]*)<\/a>/g, '<span>$1</span>');
   function itemHtml(it, { flavor = 'generic', level = 2, images = 'inline' } = {}) {
     const h = `h${Math.min(Math.max(level, 1), 6)}`;
     const out = level ? [`<${h}>${esc(it.title)}</${h}>`] : [];
     const meta = metaParts(it); if (meta.length) out.push(`<p><i>${esc(meta.join(' · '))}</i></p>`);
-    if (it.text.trim()) out.push(...it.text.trim().split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, '<br/>')}</p>`));
+    if (it.text.trim()) {
+      if (flavor === 'generic' && MD) out.push(mdHtml(it.text.trim()));
+      else out.push(...it.text.trim().split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, '<br/>')}</p>`));
+    }
     if (it.tasks.length) {
       if (flavor === 'onenote') out.push(...it.tasks.map((t) => `<p data-tag="to-do${t.done ? ':completed' : ''}">${esc(t.title)}</p>`));
       else if (flavor === 'enml') out.push(`<div>${it.tasks.map((t) => `<div><en-todo checked="${t.done}"/>${esc(t.title)}</div>`).join('')}</div>`);

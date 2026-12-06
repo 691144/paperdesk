@@ -135,7 +135,7 @@ function loadLaunch({ caches, search = '' }) {
   const A = {
     S, toast: (m) => toasts.push(m), openDialog() {}, icon: () => '', host: (u) => new URL(u).host,
     addNote: (o) => { const n = { id: 'n' + added.length, ...o }; S.boards[0].notes.push(n); added.push(n); return n; },
-    addFilesNow: (files) => { for (const f of files) { const n = { id: 'f' + added.length, title: f.name, meta: {} }; S.boards[0].notes.push(n); added.push(n); setTimeout(() => { n.meta.dataUrl = 'data:' + f.type + ';base64,'; }, 20); } },
+    addFilesNow: (files) => Promise.all(files.map((f) => { const n = { id: 'f' + added.length, title: f.name, meta: {} }; S.boards[0].notes.push(n); added.push(n); return new Promise((done) => setTimeout(() => { n.meta.dataUrl = 'data:' + f.type + ';base64,'; done(); }, 20)); })).then(() => undefined),
     flushSave: async () => { flushed++; },
   };
   const window = { PaperDeskApp: A };

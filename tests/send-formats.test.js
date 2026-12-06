@@ -250,3 +250,18 @@ test('whole-note shortcuts: desk Markdown and a one-event calendar file', () => 
   assert.ok(undated.includes('DTSTART:20270102T100000'));
   assert.ok(F.noteToICS({ id: 'c3', type: 'calendar', title: 'Today' }, ctx).includes('BEGIN:VEVENT'), 'no date: today');
 });
+
+test('HTML export shows Markdown formatted, escapes raw HTML, and leaves the restricted flavours as plain paragraphs', () => {
+  const F = require('../web/send-formats.js');
+  const it = { title: 'T', text: '# Head\n**bold** [[Other]] <script>1</script>\n- [x] done', tasks: [], attachments: [], tags: [] };
+  const html = F.itemHtml(it, {});
+  assert.match(html, /<h3>Head<\/h3>/);
+  assert.match(html, /<strong>bold<\/strong>/);
+  assert.match(html, /<span>Other<\/span>/, 'a note link becomes plain text');
+  assert.doesNotMatch(html, /<script/i);
+  assert.doesNotMatch(html, /class="wikilink/);
+  for (const flavor of ['onenote', 'enml']) {
+    const plain = F.itemHtml(it, { flavor });
+    assert.doesNotMatch(plain, /<strong>|<h3>|<input/, flavor);
+  }
+});
