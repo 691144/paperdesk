@@ -15,17 +15,22 @@
   }
   function percentile(arr, p) { if (!arr.length) return 0; const a = Array.from(arr).sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(p * a.length))]; }
   /** Splits long audio into pieces of at most maxSec, cutting at the quietest moment near each limit. */
-  function splitAudio(samples, rate, { maxSec = 28, lookSec = 6 } = {}) {
-    const out = [], max = Math.floor(maxSec * rate);
-    let start = 0;
-    while (samples.length - start > max) {
-      const { levels, frame } = frameLevels(samples.subarray(start + max - Math.floor(lookSec * rate), start + max), rate);
-      let best = 0; for (let i = 1; i < levels.length; i++) if (levels[i] < levels[best]) best = i;
-      const cut = start + max - Math.floor(lookSec * rate) + best * frame + (frame >> 1);
-      out.push([start, cut]); start = cut;
-    }
+  function splitAudio(samples, rate, opts = {}) {
+    const out = [];
+    let start = 0, cut;
+    while ((cut = nextCut(samples.subarray(start), rate, opts)) >= 0) { out.push([start, start + cut]); start += cut; }
     if (samples.length - start > rate * 0.2) out.push([start, samples.length]);
     return out;
+  }
+  /** Where the first piece of these samples ends: the quietest moment in the last lookSec before maxSec.
+      -1 while there are no more than maxSec of samples (a recording read as it decodes waits for more). */
+  function nextCut(samples, rate, { maxSec = 28, lookSec = 6 } = {}) {
+    const max = Math.floor(maxSec * rate);
+    if (samples.length <= max) return -1;
+    const from = max - Math.floor(lookSec * rate);
+    const { levels, frame } = frameLevels(samples.subarray(from, max), rate);
+    let best = 0; for (let i = 1; i < levels.length; i++) if (levels[i] < levels[best]) best = i;
+    return from + best * frame + (frame >> 1);
   }
   /** True when the audio is (nearly) silent. */
   function isSilent(samples, rate) { const { levels } = frameLevels(samples, rate); return !levels.length || percentile(levels, 0.95) < 0.006; }
@@ -87,5 +92,5 @@
 
   /** One checklist line from model output: no bullet, number or "[ ]" in front ("2 eggs" keeps its 2). */
 
-  return { frameLevels, splitAudio, isSilent, phraseCut, fmtTime, sampleBuffer, mergeDictation };
+  return { frameLevels, splitAudio, nextCut, isSilent, phraseCut, fmtTime, sampleBuffer, mergeDictation };
 });

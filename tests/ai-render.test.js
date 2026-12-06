@@ -122,6 +122,23 @@ test('audio splits at quiet moments and finds phrase ends', () => {
   assert.equal(R.fmtTime(75.9), '01:15');
 });
 
+test('a recording cut as it streams in gets exactly the cuts of the whole recording', () => {
+  const rate = 16000;
+  // speech-like: bursts with short pauses of different depth, 3 minutes
+  const long = Float32Array.from({ length: 180 * rate }, (_, i) => Math.sin(i / 3) * (0.05 + 0.3 * Math.abs(Math.sin(i / (rate * 1.7)))) * (Math.sin(i / (rate * 4.3)) > -0.9 ? 1 : 0.01));
+  const whole = R.splitAudio(long, rate, { maxSec: 28 });
+  const got = []; let buf = new Float32Array(0), base = 0;
+  for (let i = 0; i < long.length; i += 4321) {   // pieces of any size, as a decoder hands them out
+    const next = new Float32Array(buf.length + Math.min(4321, long.length - i)); next.set(buf); next.set(long.subarray(i, i + 4321), buf.length); buf = next;
+    let cut;
+    while ((cut = R.nextCut(buf, rate, { maxSec: 28 })) >= 0) { got.push([base, base + cut]); buf = buf.slice(cut); base += cut; }
+  }
+  if (buf.length > rate * 0.2) got.push([base, base + buf.length]);
+  assert.deepEqual(got, whole);
+  assert.ok(whole.length >= 7 && whole.every(([a, b]) => b - a <= 28 * rate));
+  assert.equal(R.nextCut(long.subarray(0, 28 * rate), rate, { maxSec: 28 }), -1, 'no cut until there is more than one piece');
+});
+
 test('ai-render joins its parts: every helper comes from exactly one part', () => {
   const parts = ['text', 'chart', 'ink', 'scene', 'audio', 'cloud'].map((p) => require(`../web/ai-render-${p}.js`));
   const seen = new Map();

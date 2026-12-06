@@ -1364,7 +1364,7 @@
     if (cfg.langs.length < 2) return cfg.langs[0] || 'en';
     return eng.speech.call('detect', { audio: audio.slice(0, RATE * 30), langs: cfg.langs }, null, undefined, 120000).catch(() => cfg.langs[0]);
   }
-  /** A recording as 16 kHz mono samples. The file is decoded straight at 16 kHz (no full-rate copy,
+  /** A whole recording as 16 kHz mono samples. The file is decoded straight at 16 kHz (no full-rate copy,
       no second render pass); channels are mixed by hand. Older browsers that cannot decode at
       16 kHz go the long way round. */
   async function decodeAudio(src) {
@@ -1381,8 +1381,8 @@
       return (await off.startRendering()).getChannelData(0);
     }
     // The mix goes into the first channel's own memory (no second full-length copy); once the other channels
-    // are let go, only that one channel stays alive: about 230 MB for an hour of speech. (A compressed file
-    // cannot be decoded piece by piece with Web Audio, so the whole recording is decoded at once.)
+    // are let go, only that one channel stays alive: about 230 MB for an hour of speech. This is the way for
+    // recordings streamAudio cannot read piece by piece (MP3, or a browser without WebCodecs).
     const out = ab.getChannelData(0), k = 1 / ab.numberOfChannels;
     if (ab.numberOfChannels > 1) {
       for (let i = 0; i < out.length; i++) out[i] *= k;
@@ -1390,26 +1390,120 @@
     }
     return out;
   }
+  const joinSamples = (parts) => {
+    if (parts.length === 1) return parts[0];
+    const out = new Float32Array(parts.reduce((s, p) => s + p.length, 0)); let k = 0;
+    for (const p of parts) { out.set(p, k); k += p.length; }
+    return out;
+  };
+  /** A recording as 16 kHz mono pieces, a few seconds at a time, so an hour-long memo never sits in memory
+      decoded: only the compressed file and the piece being read do. WebM, Ogg and MP4 (what browsers record)
+      are taken apart by audio-stream.js and decoded frame by frame with WebCodecs; WAV is read as it is.
+      Anything else, or a browser without WebCodecs, is decoded whole by decodeAudio. */
+  async function* streamAudio(src, signal) {
+    const AS = window.PDAudioStream;
+    let bytes = new Uint8Array(await (await fetch(src)).arrayBuffer());
+    let t = AS && AS.open(bytes), sent = false;
+    if (t && t.kind === 'pcm') {
+      const rs = AS.makeResampler(t.sampleRate, RATE), step = t.sampleRate * 8;
+      for (let i = 0; i < t.frames; i += step) {
+        if (signal?.aborted) throw stopped();
+        yield rs.push(t.read(i, step));
+      }
+      yield rs.end(); return;
+    }
+    if (t && t.kind === 'encoded' && window.AudioDecoder && (await window.AudioDecoder.isConfigSupported(t.config).catch(() => null))?.supported) {
+      try {
+        for await (const piece of decodeFrames(t, signal)) { sent = true; yield piece; }
+        return;
+      } catch (e) {
+        if (sent || signal?.aborted) throw e;   // a recording that fails at once may still decode whole
+      }
+    }
+    t = null; bytes = null;
+    const all = await decodeAudio(src);
+    for (let i = 0; i < all.length; i += RATE * 30) yield all.subarray(i, i + RATE * 30);
+  }
+  async function* decodeFrames(t, signal) {
+    const AS = window.PDAudioStream, done = [];
+    let err = null, rs = null, have = 0, wake = null;
+    const dec = new window.AudioDecoder({
+      output: (ad) => {
+        try {
+          const n = ad.numberOfFrames, ch = ad.numberOfChannels, mono = new Float32Array(n), tmp = ch > 1 ? new Float32Array(n) : null;
+          for (let c = 0; c < ch; c++) {
+            ad.copyTo(c ? tmp : mono, { planeIndex: c, format: 'f32-planar' });
+            if (c) for (let i = 0; i < n; i++) mono[i] += tmp[i];
+          }
+          if (ch > 1) for (let i = 0; i < n; i++) mono[i] /= ch;
+          if (!rs) rs = AS.makeResampler(ad.sampleRate, RATE);
+          const y = rs.push(mono); done.push(y); have += y.length;
+        } catch (e) { err = err || e; } finally { ad.close(); }
+        if (wake) { wake(); wake = null; }
+      },
+      error: (e) => { err = err || e; if (wake) { wake(); wake = null; } },
+    });
+    // The decoder works ahead by at most 48 frames (about a second); 'dequeue' says when it has room again.
+    const room = () => new Promise((r) => { wake = r; dec.addEventListener?.('dequeue', r, { once: true }); setTimeout(r, 50); });
+    try {
+      dec.configure(t.config);
+      for (let i = 0; i < t.count; i++) {
+        if (signal?.aborted) throw stopped();
+        if (err) throw err;
+        const f = t.frame(i);
+        dec.decode(new window.EncodedAudioChunk({ type: 'key', timestamp: f.timestamp, duration: f.duration || undefined, data: f.data }));
+        while (dec.decodeQueueSize > 48 && !err) await room();
+        if (have >= RATE * 4) { yield joinSamples(done.splice(0)); have = 0; }
+      }
+      await dec.flush();
+      if (err) throw err;
+      if (rs) done.push(rs.end());
+      if (done.length) yield joinSamples(done.splice(0));
+    } finally {
+      if (dec.state !== 'closed') dec.close();
+    }
+  }
   const noteEl = (n) => $(`.note[data-id="${CSS.escape(String(n.id))}"] .pd-inline-body`);
   function transcribeNote(n) {
     const src = window.PDNoteFacts.mediaSrc(n, 'audio');
     if (!src) { toast('This note has no recording'); return; }
     run({ title: 'Transcribing…', phase: 'Reading the recording', exec: (io) => using('speech', async () => {
-      const audio = await decodeAudio(src);
       await ensureSpeech();
       if (io.signal.aborted) throw stopped();
-      io.phase('Recognising the language');
-      const lang = await pickLanguage(audio);
-      const parts = R.splitAudio(audio, RATE, { maxSec: 28 }), segs = [];
-      for (let i = 0; i < parts.length; i++) {
-        if (io.signal.aborted) throw stopped();
-        const [a, b] = parts[i], piece = audio.slice(a, b);
-        io.phase(`Transcribing ${i + 1} of ${parts.length} (${R.fmtTime(a / RATE)}–${R.fmtTime(b / RATE)})`);
-        if (R.isSilent(piece, RATE)) continue;
+      // The recording is read a few seconds at a time and cut into pieces of up to 28 s at quiet moments
+      // (the same cuts as splitAudio over the whole recording), each transcribed and let go.
+      const segs = [];
+      let buf = new Float32Array(0), base = 0, part = 0, lang = null;
+      const transcribe = async (piece, a) => {
+        io.phase(`Transcribing part ${++part} (${R.fmtTime(a / RATE)}–${R.fmtTime((a + piece.length) / RATE)})`);
+        if (R.isSilent(piece, RATE)) return;
         const r = await eng.speech.call('transcribe', { audio: piece, language: lang }, null, [piece.buffer], 180000);
         for (const c of r.chunks) segs.push({ s: a / RATE + c.s, e: c.e != null ? a / RATE + c.e : null, t: c.t });
         io.onText(cleanSegments(segs).map((s) => s.t).join(' '));
+      };
+      const drain = async (end) => {
+        if (!lang) {
+          if (!end && buf.length < RATE * 30) return;   // the language is heard in the first 30 s
+          io.phase('Recognising the language');
+          lang = await pickLanguage(buf);
+        }
+        let cut;
+        while ((cut = R.nextCut(buf, RATE, { maxSec: 28 })) >= 0) {
+          if (io.signal.aborted) throw stopped();
+          const piece = buf.slice(0, cut), a = base;
+          buf = buf.slice(cut); base += cut;
+          await transcribe(piece, a);
+        }
+        if (end && buf.length > RATE * 0.2) { const piece = buf, a = base; base += buf.length; buf = new Float32Array(0); await transcribe(piece, a); }
+      };
+      for await (const piece of streamAudio(src, io.signal)) {
+        if (io.signal.aborted) throw stopped();
+        if (!piece.length) continue;
+        buf = joinSamples([buf, piece]);
+        await drain(false);
       }
+      await drain(true);
+      const duration = (base + buf.length) / RATE;
       const clean = cleanSegments(segs), text = clean.map((s) => s.t).join(' ');
       if (!text) throw new Error('No speech was found in this recording.');
       return {
@@ -1417,7 +1511,7 @@
         html: `${textArea(text)}<p class="sd-note">${clean.length} parts with times: in Quick Look you can tap a sentence to hear it.</p>`,
         actions: [
           { label: 'Copy', run: () => copy(outVal()) },
-          { label: 'Use as the note text', primary: true, run: () => { const cur = findNote(n.id) || n; A.change(() => { cur.body = outVal(); cur.meta = { ...cur.meta, transcript: { lang, model: modelOf('speech')?.name, duration: audio.length / RATE, segments: clean, at: Date.now() } }; }); toast('Transcript added', true); } },
+          { label: 'Use as the note text', primary: true, run: () => { const cur = findNote(n.id) || n; A.change(() => { cur.body = outVal(); cur.meta = { ...cur.meta, transcript: { lang, model: modelOf('speech')?.name, duration, segments: clean, at: Date.now() } }; }); toast('Transcript added', true); } },
         ],
       };
     }) });
@@ -1610,6 +1704,7 @@
 
   window.PaperDeskAI = {
     open, noteMenu, noteItems, dictate, startLive, newChart, open3D, transcribeNote,
+    streamAudio,   // a recording as 16 kHz mono pieces, read as it decodes
     // Standalone SVGs (white background) for sending charts and sketches to other apps.
     chartSvgOf: (n) => (n.meta?.chart ? R.chartSvg(n.meta.chart, { w: 640, h: 400 }).replace('<svg class="ai-chart" ', '<svg ').replace(/(<svg[^>]*>)/, '$1<rect width="100%" height="100%" fill="#ffffff"/>') : ''),
     sketchSvgOf: (n) => { const k = n.meta?.sketch; return k ? `<svg xmlns="http://www.w3.org/2000/svg" width="${k.w}" height="${k.h}" viewBox="0 0 ${k.w} ${k.h}"><rect width="100%" height="100%" fill="#ffffff"/>${A.inkLayer(k.strokes).replace(/ class="hl"/g, '')}</svg>` : ''; },
