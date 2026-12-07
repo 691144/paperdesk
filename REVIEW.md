@@ -21,13 +21,9 @@ New: `tools/device-checks.mjs` (see the README) drives a real browser engine for
 - Saving to the device could report "done" while an earlier write was still running. Sync's base and its Reload button now wait for the data to be stored.
 - The move's confirmation said "with this file" when no file was involved.
 
-## Needs you
+## Done
 
-1. **Google sign-in at the new address.** In the Google client:
-   - Add the JavaScript origin `https://paperdesk-app.vercel.app` and the redirect URI `https://paperdesk-app.vercel.app/`.
-   - On the Branding page, change the privacy link to `https://paperdesk-app.vercel.app/privacy.html` and add the authorised domain `paperdesk-app.vercel.app`.
-
-   Microsoft is done: its SPA redirect URI is registered. Keep the old Google entries until people have moved.
+1. **Google sign-in at the new address. Done (7 December 2026).** The Google client has the JavaScript origin `https://paperdesk-app.vercel.app` and the redirect URI `https://paperdesk-app.vercel.app/`. The Branding page has the privacy link `https://paperdesk-app.vercel.app/privacy.html` and the authorised domain `paperdesk-app.vercel.app`. Microsoft is done: its SPA redirect URI is registered. The old Google entries stay until people have moved.
 
 ## Done in code, needs a check on real devices or accounts
 
