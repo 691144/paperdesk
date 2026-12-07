@@ -92,7 +92,7 @@ function setBadge(n, id, on) {
 /* ------------------------------------------------------------------
    One date model: n.due / n.dueTime. Calendar, invitation and reminder notes keep their own meta
    fields for their editors (meta.date/time, meta.dateIso/time24); this keeps the two in step, so the
-   agenda, search, planning and Send see every dated note and rescheduling one anywhere moves it everywhere.
+   the calendar, search, planning and Send see every dated note and rescheduling one anywhere moves it everywhere.
    meta.dueMirror remembers what was last copied, to tell which side was edited.
    ------------------------------------------------------------------ */
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/, TIME_RE = /^\d{1,2}:\d{2}$/;
@@ -104,7 +104,7 @@ function reconcileDue(n) {
   const cur = `${DATE_RE.test(n.due || '') ? n.due : ''} ${DATE_RE.test(n.due || '') ? hhmm(n.dueTime) : ''}`.trim();
   const mine = `${DATE_RE.test(m[dk] || '') ? m[dk] : ''} ${hhmm(m[tk])}`.trim();
   const mirror = m.dueMirror || '';
-  if (cur !== mirror) {                       // due was changed elsewhere (agenda, board, planning): the note's own fields follow
+  if (cur !== mirror) {                       // due was changed elsewhere (calendar, board, planning): the note's own fields follow
     if (cur) {
       const [d, t] = cur.split(' ');
       m[dk] = d; if (t) m[tk] = t;
@@ -166,7 +166,7 @@ function seed() {
       notes: [
         n({ id: 'n_welcome_text', type: 'text', title: 'PaperDesk thought-dumping board', body: 'Double-click anywhere on the paper to start writing. Move, resize, scribble or link notes — no boxes in the way. Drop a badge from the toolbar onto any note.', x: 56, y: 48, w: 280, h: 176, badges: ['star', 'pin'], scribbles: [{ color: '#B42318', width: 2.5, points: [[12, 58], [95, 56], [170, 59], [232, 55]] }] }),
         n({ id: 'n_web_preview', type: 'webPreview', title: 'A web page to keep an eye on', body: 'Paste any address. Open the page from here, or show it live on the card.', url: 'https://news.ycombinator.com', x: 446, y: 40, w: 270, h: 240, badges: ['review', 'significance'] }),
-        n({ id: 'n_checklist', type: 'checklist', title: 'Launch day action items', x: 826, y: 48, w: 260, h: 212, badges: ['urgent', 'deadline'], tasks: [{ title: 'Install PaperDesk as an app', done: false }, { title: 'Drop a file onto the desk', done: false }, { title: 'Link two notes into a group', done: false }, { title: 'Try a reminder', done: false }] }),
+        n({ id: 'n_checklist', type: 'checklist', title: 'Launch day action items', x: 826, y: 48, w: 260, h: 212, badges: ['urgent', 'deadline'], tasks: [{ title: 'Install PaperDesk as an app', done: false }, { title: 'Drop a file onto the desk', done: false }, { title: 'Link two notes into a cluster', done: false }, { title: 'Try a reminder', done: false }] }),
         n({ id: 'n_email_link', type: 'emailLink', title: 'Email to write', body: 'Add an address from the note menu; Open starts the email in your mail app.', x: 1206, y: 48, w: 250, h: 176, badges: ['flag', 'followUp'] }),
         n({ id: 'n_voice_memo', type: 'voice', title: 'Voice memo', body: 'Press record to speak a thought; it is kept on this device.', x: 56, y: 340, w: 280, h: 184, badges: ['followUp'] }),
         n({ id: 'n_pdf_doc', type: 'pdf', title: 'A PDF to read', body: 'Drop a PDF onto the desk and it opens right here.', x: 446, y: 332, w: 270, h: 232, badges: ['review'] }),
@@ -177,7 +177,7 @@ function seed() {
         n({ id: 'n_alarm_reminder', type: 'alarm', title: 'A reminder', body: 'Set a time; PaperDesk rings and shows a notification while it is open.', x: 826, y: 640, w: 260, h: 136, badges: ['deadline'], meta: { armed: false } }),
         n({ id: 'n_app_shortcut', type: 'appShortcut', title: 'App shortcut', body: 'Give it an app address (vscode:, notion:, obsidian:, slack:) to open that app from the desk.', x: 1206, y: 640, w: 250, h: 144 }),
         n({ id: 'n_free_drawing', type: 'drawing', title: 'Mind-map sketch', body: 'Freehand sketch on the paper', x: 56, y: 920, w: 280, h: 176, scribbles: [{ color: '#2D55D9', width: 3, points: [[25, 100], [75, 70], [135, 100], [80, 135], [25, 100]] }, { color: '#B42318', width: 3, points: [[135, 100], [215, 100], [195, 82], [215, 100], [195, 118]] }] }),
-        n({ id: 'n_calendar_entry', type: 'calendar', title: 'A date to remember', body: 'Pick the day from the note menu; it shows in Agenda and can be saved to your calendar.', x: 446, y: 920, w: 270, h: 136 }),
+        n({ id: 'n_calendar_entry', type: 'calendar', title: 'A date to remember', body: 'Pick the day from the note menu; it shows in the Calendar view and can be saved to your calendar.', x: 446, y: 920, w: 270, h: 136 }),
         n({ id: 'n_bookmark_item', type: 'bookmark', title: 'Desktop metaphor', body: 'Why a desk with papers on it is a good place to think', url: 'https://en.wikipedia.org/wiki/Desktop_metaphor', x: 826, y: 920, w: 260, h: 144 }),
         n({ id: 'n_hyperlink', type: 'hyperlink', title: 'Markdown guide', body: 'Text notes and Focus mode understand Markdown', url: 'https://www.markdownguide.org/basic-syntax/', x: 1206, y: 920, w: 250, h: 144, badges: ['significance'] }),
       ],
@@ -192,7 +192,7 @@ function seed() {
     {
       id: 'board_scratchpad', title: 'Side scratchpad', viewMode: 'freeform', zoom: 1, panX: 0, panY: 0, strokes: [], links: [],
       notes: [
-        n({ id: 'n_scratch_1', type: 'text', title: 'Offload ideas here', body: 'Move any note between desks from its action bar, or link notes into named groups.', x: 64, y: 64, w: 300, h: 160, badges: ['pin'] }),
+        n({ id: 'n_scratch_1', type: 'text', title: 'Offload ideas here', body: 'Move any note between desks from its action bar, or link notes into named clusters.', x: 64, y: 64, w: 300, h: 160, badges: ['pin'] }),
         n({ id: 'n_scratch_file', type: 'fileAttachment', title: 'Any file', body: 'Drop a spreadsheet, document or any file up to 25 MB; it is kept with the desk.', x: 440, y: 64, w: 270, h: 176, badges: ['significance'] }),
         n({ id: 'n_scratch_icon', type: 'iconStamp', title: 'Breakthrough', body: 'Sticker on the paper', x: 64, y: 280, w: 220, h: 150, badges: ['star'] }),
       ],
@@ -380,6 +380,7 @@ const ext = {
   filters: [],         // (note) => false hides a note in every view
   searchText: [],      // (note) => extra text that search should find
   structuredHead: [],  // (board) => extra controls for the grid/list header (HTML)
+  afterTopbar: [],     // (board) after the top bar is drawn (the Filter and View buttons, viewbar.js)
   groupNotes: null,    // (board, notes) => [{key, title, color, notes}] to show grid/list in sections, or null
 };
 let saveTimer = 0;
@@ -591,7 +592,7 @@ function addNote(o, { edit = false, undo = true } = {}) {
   for (const f of ext.noteAdded) f(note, board);
   const act = activeBoard();
   if (act.isGroup && act.notes.length) {
-    board.links.push({ id: uid('l'), src: act.notes[0].id, dst: note.id, group: act.groupName, label: 'added to group' });
+    board.links.push({ id: uid('l'), src: act.notes[0].id, dst: note.id, group: act.groupName, label: 'added to cluster' });
   }
   S.sel = note.id;
   if (edit) S.editingId = note.id;
@@ -720,23 +721,17 @@ function renderTopbar() {
   const board = activeBoard();
   const users = S.boards, groups = groupTabs();
   const tab = (b, isGroup) => `<button class="tab ${isGroup ? 'group' : ''}" data-tab="${esc(b.id)}" ${b.id === board.id ? 'aria-current="page"' : ''} style="${isGroup ? gVars(b.groupName) : ''}" ${isGroup ? '' : 'title="Right-click to rename or close"'}>${isGroup ? '<span class="gdot"></span>' : ''}${esc(b.title)}<span class="count">${b.notes.length}</span></button>`;
+  // Clusters live in the desk switch and the List view's tree; one shows here only while it is open.
+  const openCluster = groups.filter((g) => g.id === board.id);
   $('#tabs').innerHTML = users.map((b) => tab(b, false)).join('') +
-    (groups.length ? '<div class="vdiv" style="height:18px;margin:0 6px"></div>' : '') +
-    groups.map((g) => tab(g, true)).join('') +
+    (openCluster.length ? '<div class="vdiv" style="height:18px;margin:0 6px"></div>' : '') +
+    openCluster.map((g) => tab(g, true)).join('') +
     `<button class="ib sm" id="new-desk" aria-label="New desk" title="New desk">${icon('plus', 's16')}</button>`;
   $('#desk-switch-label').textContent = board.title;
   const group = viewGroup(board.viewMode);
   $$('.topbar .seg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === group)));
-  const tidy = $('#tidy-btn');
-  tidy.style.display = board.viewMode === 'freeform' && !board.isGroup ? '' : 'none';
-  tidy.classList.toggle('active', !!board.tidy);
-  tidy.querySelector('.tidy-label').textContent = board.tidy ? 'Undo tidy' : 'Tidy up';
-  tidy.title = board.tidy ? 'Put notes back where you left them' : 'Arrange notes in a tidy grid (reversible)';
-  const fb = $('#fence-btn'); if (fb) { fb.style.display = tidy.style.display; fb.classList.toggle('active', !!board.fences); }
   $('#sync-label').textContent = window.PaperDeskSync ? window.PaperDeskSync.label() : 'This device';
-  $('#theme-btn').innerHTML = icon(S.theme === 'dark' ? 'sun' : 'moon');
-  $('#theme-btn').setAttribute('aria-label', S.theme === 'dark' ? 'Switch to warm paper' : 'Switch to dark slate');
-  $('#theme-btn').title = $('#theme-btn').getAttribute('aria-label');
+  for (const f of ext.afterTopbar) f(board);
   const vt = $('#view-toggle-phone');
   vt.innerHTML = icon(board.viewMode === 'freeform' ? 'list' : 'canvas', 's20');
   vt.setAttribute('aria-label', board.viewMode === 'freeform' ? 'Switch to list view' : 'Switch to canvas view');
@@ -754,12 +749,15 @@ function renderGroupBar() {
     : `${board.notes.length} linked notes from ${board.desks.join(', ')} — edits here update the originals.`;
 }
 
-const viewGroup = (m) => (m === 'freeform' ? 'canvas' : m === 'kanban' ? 'kanban' : ['gallery', 'symmetricalGrid', 'asymmetricalGrid'].includes(m) ? 'grid' : 'list');
+/* Five views of the same notes. Older grid and list modes (gallery, mosaic, compact list) are layouts of the grid
+   and list now (View menu), so they open as those views. */
+const viewGroup = (m) => (m === 'freeform' ? 'canvas' : m === 'kanban' ? 'kanban' : m === 'calendar' ? 'calendar' : ['gallery', 'symmetricalGrid', 'asymmetricalGrid'].includes(m) ? 'grid' : 'list');
+const VIEW_MODE = { canvas: 'freeform', kanban: 'kanban', calendar: 'calendar', grid: 'symmetricalGrid', list: 'detailsList' };
 function setViewGroup(g) {
   const board = activeBoard();
-  if (viewGroup(board.viewMode) === g) return;
+  if (viewGroup(board.viewMode) === g || !VIEW_MODE[g]) return;
   const v = viewOf(board);
-  v.viewMode = g === 'canvas' ? 'freeform' : g === 'kanban' ? 'kanban' : g === 'grid' ? 'symmetricalGrid' : 'detailsList';
+  v.viewMode = VIEW_MODE[g];
   if (board.isGroup) board.viewMode = v.viewMode;
   renderAll();
 }
@@ -808,7 +806,7 @@ function noteHtml(n) {
   const chips = chipsOf(n);
   const ctx = noteContext(n);
   const label = `${t.label}: ${n.title || 'Untitled'}${badgesOf(n).length ? '. Badges: ' + badgesOf(n).map((b) => B[b]?.label).join(', ') : ''}`;
-  const meta = `<div class="meta">${icon(t.icon, 's14')}<span class="type">${t.label}</span>${editing ? '<span>Esc to finish</span>' : `${ctx ? `<span class="ctx">${esc(ctx)}</span>` : ''}${n.type === 'webPreview' ? `<button class="mini" data-refresh aria-label="Reload the live page" title="Reload the live page">${icon('refresh', 's14')}</button>` : ''}<button class="mini max" data-max aria-label="Expand to canvas" title="Expand to canvas (F)">${icon('expand', 's14')}</button>${n.badges.includes('star') ? `<span class="star" title="Starred">${icon('star', 'fill s14')}</span>` : ''}${pinned ? `<span title="Pinned — position locked">${icon('pin', 's14')}</span>` : ''}${pinned ? '' : `<span class="grip">${icon('grip', 's14')}</span>`}`}</div>`;
+  const meta = `<div class="meta">${icon(t.icon, 's14')}<span class="type">${t.label}</span>${editing ? '<span>Esc to finish</span>' : `${ctx ? `<span class="ctx">${esc(ctx)}</span>` : ''}${n.type === 'webPreview' ? `<button class="mini" data-refresh aria-label="Reload the live page" title="Reload the live page">${icon('refresh', 's14')}</button>` : ''}<button class="mini max" data-max aria-label="Expand" title="Expand (F)">${icon('expand', 's14')}</button>${n.badges.includes('star') ? `<span class="star" title="Starred">${icon('star', 'fill s14')}</span>` : ''}${pinned ? `<span title="Pinned — position locked">${icon('pin', 's14')}</span>` : ''}${pinned ? '' : `<span class="grip">${icon('grip', 's14')}</span>`}`}</div>`;
   const inner = editing
     ? `${meta}<input class="edit-title" value="${esc(n.title)}" placeholder="Title" aria-label="Title"/><textarea class="edit-body" placeholder="Write anything…" aria-label="Note text">${esc(n.body)}</textarea>`
     : `${meta}<div class="title ${n.title ? '' : 'empty'}">${esc(n.title || 'Untitled')}</div><div class="content">${typeBody(n)}</div>${chips.length ? `<div class="badges">${chips.map((c) => chipHtml(c)).join('')}</div>` : ''}`;
@@ -1142,14 +1140,8 @@ function renderStructured() {
   const board = activeBoard();
   const notes = ext.arrangeNotes ? ext.arrangeNotes(board, visibleNotes(board)) : visibleNotes(board);
   const mode = board.viewMode;
-  const grid = viewGroup(mode) === 'grid';
-  const opts = grid ? [['symmetricalGrid', 'Even'], ['gallery', 'Gallery'], ['asymmetricalGrid', 'Mosaic']] : [['list', 'Compact'], ['detailsList', 'Details']];
+  // Filter, sort, group by and layout are in the top bar (Filter and View, viewbar.js), the same for every view.
   const head = `<div class="sv-head"><h1>${esc(board.title)}</h1>
-    <div class="seg text" role="group" aria-label="Layout">${opts.map(([v, l]) => `<button data-mode="${v}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>
-    <label class="sr-only" for="type-filter">Type</label>
-    <select id="type-filter"><option value="">Type: All</option>${Object.entries(TYPES).map(([k, t]) => `<option value="${k}" ${S.typeFilter === k ? 'selected' : ''}>Type: ${t.label}</option>`).join('')}</select>
-    <label class="sr-only" for="badge-filter">Badge</label>
-    <select id="badge-filter"><option value="">Badge: Any</option>${BADGES.map((b) => `<option value="${b.id}" ${S.badgeFilter === b.id ? 'selected' : ''}>Badge: ${b.label}</option>`).join('')}</select>
     ${ext.structuredHead.map((f) => f(board) || '').join('')}
     <span class="count">${notes.length} ${notes.length === 1 ? 'note' : 'notes'}</span></div>`;
   let body;
@@ -1170,22 +1162,29 @@ function renderStructuredBody(notes) {
   const grid = viewGroup(mode) === 'grid';
   let body;
   const chips = (n) => chipsOf(n, { card: true }).map((c) => chipHtml(c)).join('');
+  // A type from a module that has not loaded yet (the first draw comes before the modules) falls back to a plain one.
+  const typeOf = (n) => TYPES[n.type] || { icon: 'type', label: n.type || 'Note', app: 'PaperDesk' };
+  const KB = window.PaperDeskColumns, VP = window.PaperDeskViews?.pref;
   if (!notes.length) body = `<p class="muted" style="text-align:center;padding:48px 0">No notes match the current search or filter.</p>`;
-  else if (grid) {
+  else if (grid && KB?.cardHtml) {
+    // The same cards as the board (pictures, ink, charts, players, tasks), at the shared card size.
+    const size = VP?.size || 'm';
+    body = `<div class="cards kb-grid ${VP?.equal === false ? 'mosaic' : ''}" data-size="${size}" data-density="${size === 's' ? 'compact' : size === 'l' ? 'rich' : 'normal'}" role="list">${notes.map((n) => KB.cardHtml(n, ownerBoard(n.id) || board)).join('')}</div>`;
+  } else if (grid) {
     const cls = mode === 'gallery' ? 'gallery' : mode === 'asymmetricalGrid' ? 'mosaic' : '';
     body = `<div class="cards ${cls}">${notes.map((n) => {
-      const t = TYPES[n.type];
+      const t = typeOf(n);
       const content = n.type === 'checklist'
         ? n.tasks.map((x) => `<div class="task ${x.done ? 'done' : ''}" style="min-height:20px">${icon(x.done ? 'check' : 'ring', 's14')}<span>${esc(x.title)}</span></div>`).join('')
         : `<div class="body">${esc(n.body || subtitle(n))}</div>`;
       return `<button class="card2" data-open="${n.id}"><div class="meta">${icon(t.icon, 's14')}<span class="type">${t.label}</span>${n.badges.includes('star') ? `<span class="star">${icon('star', 'fill s14')}</span>` : ''}</div><div class="title">${esc(n.title || 'Untitled')}</div>${content}${chips(n) ? `<div class="badges" style="margin-top:auto">${chips(n)}</div>` : ''}</button>`;
     }).join('')}</div>`;
-  } else if (mode === 'list' || isPhone()) {
-    body = `<div class="list">${notes.map((n) => `<div class="lrow" data-open="${n.id}" role="button" tabindex="0"><span class="tt">${icon(TYPES[n.type].icon)}</span><div class="main"><b>${esc(n.title || 'Untitled')}</b><small>${TYPES[n.type].label} · ${esc(subtitle(n))}</small>${isPhone() && chips(n) ? `<div class="cell-badges" style="margin-top:6px">${chips(n)}</div>` : ''}</div>${isPhone() ? '' : `<div class="cell-badges">${chips(n)}</div>`}<button class="ib" data-native="${n.id}" aria-label="Open in ${TYPES[n.type].app}" title="Open in ${TYPES[n.type].app}">${icon('external')}</button></div>`).join('')}</div>`;
+  } else if (VP ? !VP.details || isPhone() : mode === 'list' || isPhone()) {
+    body = `<div class="list">${notes.map((n) => `<div class="lrow" data-open="${n.id}" role="button" tabindex="0"><span class="tt">${icon(typeOf(n).icon)}</span><div class="main"><b>${esc(n.title || 'Untitled')}</b><small>${typeOf(n).label} · ${esc(subtitle(n))}</small>${isPhone() && chips(n) ? `<div class="cell-badges" style="margin-top:6px">${chips(n)}</div>` : ''}</div>${isPhone() ? '' : `<div class="cell-badges">${chips(n)}</div>`}<button class="ib" data-native="${n.id}" aria-label="Open in ${typeOf(n).app}" title="Open in ${typeOf(n).app}">${icon('external')}</button></div>`).join('')}</div>`;
   } else {
-    body = ext.renderTable ? ext.renderTable(notes) : `<div class="table-wrap"><table class="details"><thead><tr><th>Note</th><th>Badges</th><th>Group</th><th>Opens with</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${notes.map((n) => {
+    body = ext.renderTable ? ext.renderTable(notes) : `<div class="table-wrap"><table class="details"><thead><tr><th>Note</th><th>Badges</th><th>Cluster</th><th>Opens with</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${notes.map((n) => {
       const groups = [...new Set(linksFor(n.id).map((l) => l.group).filter(Boolean))];
-      return `<tr data-open="${n.id}"><td><div class="cell-note"><span class="tt">${icon(TYPES[n.type].icon)}</span><div><b>${esc(n.title || 'Untitled')}</b><small>${TYPES[n.type].label} · ${esc(subtitle(n))}</small></div></div></td><td><div class="cell-badges">${chips(n)}</div></td><td>${groups.map((g) => `<span class="gname"><span class="gdot" style="--gc:${gColor(g)}"></span>${esc(g)}</span>`).join('<br/>')}</td><td class="muted" style="color:var(--ink-2)">${TYPES[n.type].app}</td><td style="text-align:right;white-space:nowrap"><button class="ib sm" data-open="${n.id}" aria-label="Quick preview">${icon('eye', 's16')}</button><button class="ib sm" data-native="${n.id}" aria-label="Open in ${TYPES[n.type].app}">${icon('external', 's16')}</button></td></tr>`;
+      return `<tr data-open="${n.id}"><td><div class="cell-note"><span class="tt">${icon(typeOf(n).icon)}</span><div><b>${esc(n.title || 'Untitled')}</b><small>${typeOf(n).label} · ${esc(subtitle(n))}</small></div></div></td><td><div class="cell-badges">${chips(n)}</div></td><td>${groups.map((g) => `<span class="gname"><span class="gdot" style="--gc:${gColor(g)}"></span>${esc(g)}</span>`).join('<br/>')}</td><td class="muted" style="color:var(--ink-2)">${typeOf(n).app}</td><td style="text-align:right;white-space:nowrap"><button class="ib sm" data-open="${n.id}" aria-label="Quick preview">${icon('eye', 's16')}</button><button class="ib sm" data-native="${n.id}" aria-label="Open in ${typeOf(n).app}">${icon('external', 's16')}</button></td></tr>`;
     }).join('')}</tbody></table></div>`;
   }
   return body;
@@ -1291,10 +1290,10 @@ function qlHtml(n) {
       <div class="ttl">${icon(t.icon, 's16')}<input class="title-in" data-vf="title" value="${esc(n.title)}" placeholder="Untitled" aria-label="Title"/></div>
       ${compact ? '' : `<button class="btn" data-v="open">${icon('external', 's16')}<span>Open with ${t.app}</span></button>
       <button class="ib" data-v="info" aria-pressed="${!!S.qlInfo}" aria-label="${S.qlInfo ? 'Hide info' : 'Show info'}" title="${S.qlInfo ? 'Hide info (I)' : 'Show info (I)'}">${icon('info')}</button>`}
-      <button class="ib" data-v="max" aria-label="Expand to canvas" title="Expand to canvas (F)">${icon('expand')}</button>
+      <button class="ib" data-v="max" aria-label="Expand" title="Expand (F)">${icon('expand')}</button>
     </div>
     <div class="v-main"><div class="v-stage">${viewerStage(n, false)}${compact ? `<div class="v-info inline">${viewerInfo(n)}</div>` : ''}</div>${!compact && S.qlInfo ? `<aside class="v-info" aria-label="Note info">${viewerInfo(n)}</aside>` : ''}</div>
-    ${compact ? '' : `<div class="ql-foot"><span><kbd>←</kbd> <kbd>→</kbd> browse · <kbd>Space</kbd> close · <kbd>F</kbd> expand to canvas</span><span class="mono">${i >= 0 ? `${i + 1} of ${list.length}` : ''}</span></div>`}`;
+    ${compact ? '' : `<div class="ql-foot"><span><kbd>←</kbd> <kbd>→</kbd> browse · <kbd>Space</kbd> close · <kbd>F</kbd> expand</span><span class="mono">${i >= 0 ? `${i + 1} of ${list.length}` : ''}</span></div>`}`;
 }
 
 function maxHtml(n) {
@@ -1511,9 +1510,9 @@ function linkDialog(src) {
   const others = activeBoard().notes.filter((x) => x.id !== src);
   if (!others.length) { toast('Add another note to this desk to link it'); return; }
   const d = openDialog(`<h2>Link “${esc(n.title || 'Untitled')}”</h2>
-    <p>Linked notes in the same group also appear together on that group’s canvas.</p>
+    <p>Linked notes in the same cluster also appear together in that cluster’s tab.</p>
     <label>Link to<select class="field" name="dst">${others.map((o) => `<option value="${o.id}">${esc(TYPES[o.type].label)} · ${esc(o.title || 'Untitled')}</option>`).join('')}</select></label>
-    <label>Group<input class="field" name="group" value="${esc(S.linkGroup)}" autofocus/></label>
+    <label>Cluster<input class="field" name="group" value="${esc(S.linkGroup)}" autofocus/></label>
     <div class="chips-row">${groupNames().map((g) => `<button type="button" class="pick" data-g="${esc(g)}"><span class="gdot" style="--gc:${gColor(g)}"></span>${esc(g)}</button>`).join('')}</div>
     <label>Label (optional)<input class="field" name="label" placeholder="e.g. blocks, supports, follow-up"/></label>
     <div class="actions"><button class="btn" value="cancel">Cancel</button><button class="btn primary" value="ok">Link</button></div>`, (dl) => {
@@ -1578,7 +1577,7 @@ async function deskMenu(btn, id) {
 function deskSheet() {
   const groups = groupTabs();
   const row = (b, g) => `<button type="button" class="linkrow" data-go="${esc(b.id)}" style="min-height:52px">${g ? `<span class="gdot" style="--gc:${gColor(b.groupName)};width:12px;height:12px"></span>` : icon('desk', 's16')}<span class="grow"><b style="${b.id === S.activeId ? 'font-weight:600' : ''}">${esc(b.title)}</b></span><span class="mono muted">${b.notes.length}</span>${b.id === S.activeId ? `<span style="color:var(--accent)">${icon('check', 's16')}</span>` : ''}</button>`;
-  const d = openDialog(`<h2>Desks</h2><div class="links">${S.boards.map((b) => row(b, false)).join('')}</div>${groups.length ? `<div class="sec-h" style="margin:4px 0 -6px">Group canvases</div><div class="links">${groups.map((g) => row(g, true)).join('')}</div>` : ''}
+  const d = openDialog(`<h2>Desks</h2><div class="links">${S.boards.map((b) => row(b, false)).join('')}</div>${groups.length ? `<div class="sec-h" style="margin:4px 0 -6px">Clusters</div><div class="links">${groups.map((g) => row(g, true)).join('')}</div>` : ''}
     <div class="actions"><button type="button" class="btn ghost left" data-new>${icon('plus', 's16')}New desk</button><button class="btn" value="cancel">Close</button></div>`, (dl) => {
     dl.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => { switchTo(b.dataset.go); dl.close(); }));
     dl.querySelector('[data-new]').addEventListener('click', () => { dl.close(); newDesk(); });
@@ -2244,19 +2243,26 @@ function trapTab(e, root) {
   if (e.shiftKey && (a === first || a === root)) { e.preventDefault(); last.focus(); }
   else if (!e.shiftKey && (a === last || !root.contains(a))) { e.preventDefault(); first.focus(); }
 }
-function toggleTidy() {
+/* Arrange in a grid: puts the desk's notes in rows, as one change that Undo takes back (View menu, Arrange).
+   Desks tidied by the old "Tidy up" toggle keep their saved places, which "Put notes back" restores. */
+function arrangeGrid() {
   const b = activeBoard(); if (b.isGroup) return;
   pushUndo();
-  if (!b.tidy) {
-    const cols = Math.max(1, Math.min(5, Math.floor((vpEl.clientWidth - 80) / 300)));
-    b.notes.forEach((n, i) => { n.saved = { x: n.x, y: n.y, w: n.w, h: n.h }; n.x = 56 + (i % cols) * 300; n.y = 48 + Math.floor(i / cols) * 220; n.w = 270; n.h = 190; });
-    b.tidy = true;
-  } else {
-    b.notes.forEach((n) => { if (n.saved) Object.assign(n, n.saved); delete n.saved; });
-    b.tidy = false;
-  }
+  const cols = Math.max(1, Math.min(5, Math.floor((vpEl.clientWidth - 80) / 300)));
+  b.notes.forEach((n, i) => { n.x = 56 + (i % cols) * 300; n.y = 48 + Math.floor(i / cols) * 220; n.w = 270; n.h = 190; delete n.saved; });
+  delete b.tidy;
   renderAll();
+  toast('Notes arranged in a grid', true);
 }
+function restoreTidy() {
+  const b = activeBoard(); if (b.isGroup || !b.tidy) return;
+  pushUndo();
+  b.notes.forEach((n) => { if (n.saved) Object.assign(n, n.saved); delete n.saved; });
+  delete b.tidy;
+  renderAll();
+  toast('Notes put back', true);
+}
+const toggleTidy = () => (activeBoard().tidy ? restoreTidy() : arrangeGrid());
 
 $('#tabs').addEventListener('click', (e) => {
   if (e.target.closest('#new-desk')) { newDesk(); return; }
@@ -2267,27 +2273,10 @@ $('#tabs').addEventListener('contextmenu', (e) => {
   e.preventDefault(); deskMenu(t, t.dataset.tab);
 });
 $$('.topbar .seg button').forEach((b) => b.addEventListener('click', () => setViewGroup(b.dataset.view)));
-$('#tidy-btn').addEventListener('click', toggleTidy);
 $('#sync-btn').addEventListener('click', syncDialog);
-$('#theme-btn').addEventListener('click', () => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; renderAll({ preview: false }); });
 $('#desk-switch').addEventListener('click', deskSheet);
 $('#view-toggle-phone').addEventListener('click', () => setViewGroup(activeBoard().viewMode === 'freeform' ? 'list' : 'canvas'));
-$('#more-phone').addEventListener('click', (e) => {
-  const b = activeBoard();
-  showMenu(e.currentTarget, [
-    // the view buttons are hidden on small screens
-    b.viewMode === 'kanban' ? { label: 'Canvas view', icon: 'canvas', action: () => setViewGroup('canvas') } : { label: 'Kanban board', icon: 'kanban', action: () => setViewGroup('kanban') },
-    ...(b.viewMode === 'freeform' && !b.isGroup ? [{ label: b.tidy ? 'Undo tidy' : 'Tidy up', icon: 'tidy', action: toggleTidy }] : []),
-    { label: 'Redo', icon: 'redo', disabled: !S.redo.length, action: redo },
-    { label: 'Grid view', icon: 'grid', action: () => setViewGroup('grid') },
-    // top-bar buttons that do not fit on a phone (added by look.js, savedviews.js and fences.js)
-    ...[['look-btn', 'Look', 'palette'], ['views-btn', 'Saved views', 'layers'], ['fence-btn', 'Frames', 'fence']]
-      .filter(([id]) => $('#' + id)).map(([id, label, ic]) => ({ label, icon: ic, action: () => $('#' + id).click() })),
-    { label: 'Sync and backup', icon: 'cloud', action: syncDialog },
-    { label: S.theme === 'dark' ? 'Warm paper theme' : 'Dark slate theme', icon: S.theme === 'dark' ? 'sun' : 'moon', action: () => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; renderAll({ preview: false }); } },
-    ...(installPrompt ? [{ label: 'Install app', icon: 'download', action: () => { installPrompt.prompt(); installPrompt = null; } }] : []),
-  ]);
-});
+// The More menu (the app's menu, and on a phone the views too) is built by viewbar.js.
 const searchBox = $('#search-box'), searchInput = $('#search');
 // Typing in Quick Look redraws the canvas behind it at most once a frame.
 let redrawFrame = 0;
@@ -2300,7 +2289,7 @@ searchInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') { searc
 
 $('#group-rename').addEventListener('click', async () => {
   const b = activeBoard(); if (!b.isGroup) return;
-  const v = await promptText('Rename group', 'Group name', b.groupName, 'Rename');
+  const v = await promptText('Rename cluster', 'Cluster name', b.groupName, 'Rename');
   if (!v || v === b.groupName) return;
   pushUndo();
   for (const d of S.boards) {
@@ -2313,10 +2302,10 @@ $('#group-rename').addEventListener('click', async () => {
 });
 $('#group-ungroup').addEventListener('click', async () => {
   const b = activeBoard(); if (!b.isGroup) return;
-  if (!(await confirmDialog(`Ungroup “${b.groupName}”?`, 'The links stay on their desks, but this group canvas tab goes away.', 'Ungroup', true))) return;
+  if (!(await confirmDialog(`Remove the cluster “${b.groupName}”?`, 'The links stay on their desks; only this cluster tab goes away.', 'Remove cluster', true))) return;
   pushUndo();
   for (const d of S.boards) for (const l of d.links) if ((l.group || '').trim() === b.groupName) l.group = '';
-  S.activeId = S.boards[0].id; renderAll(); toast('Group removed', true);
+  S.activeId = S.boards[0].id; renderAll(); toast('Cluster removed', true);
 });
 
 // Note action bar
@@ -2396,7 +2385,7 @@ ov.addEventListener('pointerup', save);
 
 // Link banner
 $('#link-done').addEventListener('click', () => setTool('select'));
-$('#link-group').addEventListener('click', async () => { const v = await promptText('Link into group', 'Group name', S.linkGroup, 'Use group'); if (v) { S.linkGroup = v; renderCanvas(); save(); } });
+$('#link-group').addEventListener('click', async () => { const v = await promptText('Link into cluster', 'Cluster name', S.linkGroup, 'Use cluster'); if (v) { S.linkGroup = v; renderCanvas(); save(); } });
 
 // Structured views
 $('#structured').addEventListener('click', (e) => {
@@ -2412,9 +2401,12 @@ $('#structured').addEventListener('change', (e) => {
   renderAll({ preview: false });
 });
 
-// Quick Look and expanded-note interactions (shared markup, two roots)
-for (const root of [$('#ql'), $('#maxview')]) {
-  const noteOf = () => findNote(root.id === 'ql' ? S.previewId : S.maxId);
+// Quick Look, expanded note and the List view's note pane share their markup and these events.
+/** The note a viewer root shows. */
+function viewerNote(root) { return findNote(root.id === 'ql' ? S.previewId : root.id === 'xview' ? S.xpId : S.maxId); }
+for (const root of [$('#ql'), $('#maxview'), $('#xview')]) {
+  if (!root) continue;
+  const noteOf = () => viewerNote(root);
   root.addEventListener('click', (e) => {
     const n = noteOf(); if (!n) return;
     const un = e.target.closest('[data-unbadge]'); if (un) { toggleBadge(n.id, un.dataset.unbadge); return; }
@@ -2446,7 +2438,7 @@ for (const root of [$('#ql'), $('#maxview')]) {
   });
   root.addEventListener('change', (e) => {
     const n = noteOf(); const cb = e.target.closest('[data-vtask]'); if (!n || !cb) return;
-    pushUndo(); n.tasks[+cb.dataset.vtask].done = cb.checked; renderAll();
+    pushUndo(); n.tasks[+cb.dataset.vtask].done = cb.checked; renderAll({ preview: root.id !== 'xview' ? undefined : false });
   });
   root.addEventListener('keydown', (e) => {
     if (e.target.hasAttribute('data-vnewtask') && e.key === 'Enter' && e.target.value.trim()) {
@@ -2561,8 +2553,9 @@ window.PaperDeskApp = {
   renderAll, renderTopbar, renderGroupBar, renderMain, renderCanvas, renderLinks, renderInk, inkSvg, inkLayer, showMenu,
   applyTransform, positionNoteBar, drawOverview, renderRail, renderStructured, renderViewers,
   toWorld, zoomAt, animateView, fitTo, reveal, zoomStep, resetZoom,
-  select, setSelection, selectedIds, deleteNotes, commitEdit, startEdit, switchTo, setTool, setViewGroup,
-  openPreview, closePreview, stepPreview, maximize, restoreMax, toggleTidy,
+  select, setSelection, selectedIds, deleteNotes, commitEdit, startEdit, switchTo, setTool, setViewGroup, viewGroup, viewerNote, patchViewer,
+  openPreview, closePreview, stepPreview, maximize, restoreMax, toggleTidy, arrangeGrid, restoreTidy, syncDialog: () => syncDialog(), redrawSoon: () => redrawSoon(),
+  viewerStageNow: () => viewerStage, getInstall: () => installPrompt, renderStructuredNow: () => renderStructured,
   toast, showMenu, closeMenu, menuOpen, openDialog, promptText, confirmDialog, closeDesk, duplicateDesk, normalizeBoards,
   linkDialog, editLinkDialog, newDesk, deskMenu, deskSheet, faviconOf, safeUrl, fileDataUrl, inlineFiles, isFileUrl: (u) => urlId.has(u), fileSlug, hasBadge, badgesOf, chipsOf, plainTags, setBadge, BADGE_TAGS, TAG_BADGES,
   ext, subtitle, chipHtml, typeBodyOf: (n) => typeBody(n), noteContext,

@@ -1,5 +1,13 @@
-/* PaperDesk Freeboard: the right-click menus.
-   Part of the note features (see freeboard_features.js); shares functions with the other parts through window.PaperDeskParts.fb. */
+/* PaperDesk Freeboard: the right-click menus, and the one Add menu.
+   Part of the note features (see freeboard_features.js); shares functions with the other parts through window.PaperDeskParts.fb.
+
+   One structure in every view:
+   - Note menu: Open, Quick look, Expand · Done, Due date, Priority, Tags, Badges, Move to · Link, Style, AI, Send ·
+     (canvas only: Bring to front, Pin, Zoom to note) · Duplicate, Delete.
+   - Background menu: Add ▸, then what the view adds (canvas: draw, arrange, frames, zoom; board: add column;
+     calendar: today), then Desk ▸ and Undo / Redo.
+   - Column menu: right-click a board column's header or a canvas frame's title (the same menu as their "⋯").
+   - Add: the same list from the Add button, the background menu and the phone's More. */
 (function () {
   'use strict';
 
@@ -7,181 +15,179 @@
   if (!App) return;
 
   const {
-    $, icon, MOD, TYPES, S, save, pushUndo, undo, redo, groupTabs, activeBoard, viewOf, findNote, ownerBoard,
+    $, icon, MOD, TYPES, S, save, pushUndo, undo, redo, activeBoard, findNote, ownerBoard,
     visibleNotes, addNote, deleteNote, toggleBadge, viewCenter, renderAll, renderCanvas, toWorld, resetZoom, fitTo,
-    select, switchTo, setTool, setViewGroup, openPreview, maximize, toggleTidy, toast, linkDialog, newDesk, BADGES
+    select, setTool, openPreview, maximize, toast, linkDialog, newDesk, BADGES
   } = App;
   const { workspaceFile: WF, pwa: PWA } = window.PaperDeskParts;
-  const { saveWorkspaceToFile, openWorkspaceFromFile, exportDeskMarkdown, backupDialog: enhancedSyncDialog, download } = WF;
+  const { saveWorkspaceToFile, openWorkspaceFromFile, exportDeskMarkdown, backupDialog: enhancedSyncDialog } = WF;
   const triggerOrShowPwaInstall = PWA.install;
   const FB = (window.PaperDeskParts = window.PaperDeskParts || {}).fb || (window.PaperDeskParts.fb = {});
+  const P = window.PDPlanCore;
 
   // what the other parts use from this one
   Object.defineProperties(FB, {
     enhancedOpenPalette: { get: () => enhancedOpenPalette },
   });
 
-  /* ------------------------------------------------------------------
-     11. Custom Right-Click Context Menu System (with Submenus)
-     ------------------------------------------------------------------ */
   // Right-click menus use the app's one menu (showMenu in app.js): keyboard use, submenus and phone sheets come with it.
   const showContextMenuAt = (x, y, items) => App.showMenu({ x, y }, items);
+  const canvasView = () => activeBoard().viewMode === 'freeform';
 
-  /* Build Canvas Context Menu Items */
-  function buildCanvasContextMenu(worldPt) {
-    const board = activeBoard();
-    const desks = S.boards;
-    const groups = groupTabs();
-
+  /* ------------------------------------------------------------------ Add */
+  /** The one list of things to add, in the same order everywhere. at: where on the canvas (world point). */
+  function addItems(at) {
+    const mk = (type) => () => FB.createNoteOnCanvas(type, at);
+    const AI = window.PaperDeskAI;
     return [
-      { head: `${board.title} · Desk Menu`, icon: 'desk' },
-      { label: 'Desk Theme and Note Look…', icon: 'tag', action: () => window.PaperDeskLook?.open() },
-      { sec: 'Create Note on Canvas' },
-      { label: 'Text Note', icon: 'type', hint: 'Dbl-click', action: () => FB.createNoteOnCanvas('text', worldPt) },
-      { label: 'Checklist', icon: 'checklist', action: () => FB.createNoteOnCanvas('checklist', worldPt) },
-      { label: 'Voice Memo (Record & Play)', icon: 'mic', action: () => FB.createNoteOnCanvas('voice', worldPt) },
-      { label: 'Drawing / Sketch Pad', icon: 'pen', action: () => FB.createNoteOnCanvas('drawing', worldPt) },
-      { label: 'Reminder / Alarm', icon: 'alarm', action: () => FB.createNoteOnCanvas('alarm', worldPt) },
-      ...(window.PaperDeskAI ? [
-        { label: 'Chart', icon: 'chart', action: () => window.PaperDeskAI.newChart(worldPt) },
-        { label: 'Dictate a Note (Speech to Text)', icon: 'mic', hint: 'D', action: () => window.PaperDeskAI.dictate(worldPt) },
-        { label: 'Create with AI…', icon: 'sparkle', hint: 'A', action: () => window.PaperDeskAI.open({ at: worldPt }) },
-      ] : []),
-      {
-        label: 'More On-Canvas Notes', icon: 'calendar',
-        sub: [
-          { head: 'Events & Stickers', icon: 'calendar' },
-          { label: 'Calendar Event', icon: 'calendar', action: () => FB.createNoteOnCanvas('calendar', worldPt) },
-          { label: 'Invitation (with RSVP)', icon: 'users', action: () => FB.createNoteOnCanvas('invitation', worldPt) },
-          { label: 'Stamp / Sticker', icon: 'stamp', action: () => FB.createNoteOnCanvas('iconStamp', worldPt) },
-        ]
-      },
-      { sep: true },
-      { sec: 'External Files & Links' },
-      { label: 'Add / Link File(s)…', icon: 'clip', hint: MOD + 'O', action: () => FB.pickEnhancedFiles(worldPt) },
-      {
-        label: 'Link External Element', icon: 'bookmark',
-        sub: [
-          { head: 'External Linked Items', icon: 'link' },
-          { label: 'Add PDF / Office / Media File…', icon: 'file', action: () => FB.pickEnhancedFiles(worldPt) },
-          { label: 'Web Bookmark…', icon: 'bookmark', action: () => FB.runBookmarkLinkAction('bookmark', worldPt) },
-          { label: 'Web Hyperlink…', icon: 'link', action: () => FB.runBookmarkLinkAction('hyperlink', worldPt) },
-          { label: 'Application Shortcut…', icon: 'zap', action: () => FB.runAppShortcutAction(worldPt) },
-          { label: 'Email Deep-Link…', icon: 'mail', action: () => FB.runEmailAction(worldPt) },
-        ]
-      },
-      { sep: true },
-      { sec: 'Action Tools' },
-      { label: 'Screen Clip Snipper', icon: 'scissors', action: () => FB.startScreenSnipper(worldPt) },
-      { label: 'Capture Web Snapshot…', icon: 'globe', action: () => FB.runWebSnapshotAction(worldPt) },
-      { label: 'Link Notes into Group', icon: 'link', hint: 'L', action: () => setTool('link') },
-      { label: 'Compose Email Action…', icon: 'mail', action: () => FB.runEmailAction(worldPt) },
-      { label: S.tool === 'draw' ? 'Exit Draw Tool' : 'Freehand Draw on Paper', icon: 'pen', hint: 'P', action: () => setTool(S.tool === 'draw' ? 'select' : 'draw') },
-      { sep: true },
-      {
-        label: 'View & Arrange', icon: 'grid',
-        sub: [
-          { head: 'Layout & Zoom', icon: 'canvas' },
-          ...(!board.isGroup ? [{ label: board.tidy ? 'Undo Tidy Grid' : 'Tidy Up Notes in Grid', icon: 'tidy', action: toggleTidy }, { sep: true }] : []),
-          { label: 'Freeform Desk Canvas', icon: 'canvas', checked: board.viewMode === 'freeform', action: () => setViewGroup('canvas') },
-          { label: 'Symmetrical Grid', icon: 'grid', checked: board.viewMode === 'symmetricalGrid', action: () => { viewOf(board).viewMode = 'symmetricalGrid'; renderAll(); } },
-          { label: 'Gallery View', icon: 'image', checked: board.viewMode === 'gallery', action: () => { viewOf(board).viewMode = 'gallery'; renderAll(); } },
-          { label: 'Mosaic Grid', icon: 'grid', checked: board.viewMode === 'asymmetricalGrid', action: () => { viewOf(board).viewMode = 'asymmetricalGrid'; renderAll(); } },
-          { label: 'Details Table List', icon: 'list', checked: board.viewMode === 'detailsList', action: () => { viewOf(board).viewMode = 'detailsList'; renderAll(); } },
+      { label: 'Note', icon: 'type', hint: 'T', action: mk('text') },
+      { label: 'Checklist', icon: 'checklist', action: mk('checklist') },
+      ...(window.PaperDeskFocus ? [{ label: 'Document', icon: 'expand', hint: 'W', action: () => window.PaperDeskFocus.newDocument() }] : []),
+      { label: 'Voice memo', icon: 'mic', action: mk('voice') },
+      { label: 'Drawing', icon: 'pen', action: mk('drawing') },
+      { label: 'Reminder', icon: 'alarm', action: mk('alarm') },
+      { label: 'Event', icon: 'calendar', action: mk('calendar') },
+      { label: 'Picture or file…', icon: 'clip', hint: MOD + 'O', action: () => FB.pickEnhancedFiles(at) },
+      { label: 'Link…', icon: 'link', action: () => FB.runBookmarkLinkAction('hyperlink', at) },
+      { label: 'More', icon: 'plus', sub: [
+        { head: 'More to add', icon: 'plus' },
+        { label: 'Web snapshot…', icon: 'globe', action: () => FB.runWebSnapshotAction(at) },
+        { label: 'Screen clip', icon: 'scissors', action: () => FB.startScreenSnipper(at) },
+        { label: 'Bookmark…', icon: 'bookmark', action: () => FB.runBookmarkLinkAction('bookmark', at) },
+        { label: 'Email…', icon: 'mail', action: () => FB.runEmailAction(at) },
+        { label: 'App shortcut…', icon: 'zap', action: () => FB.runAppShortcutAction(at) },
+        { label: 'Invitation', icon: 'users', action: mk('invitation') },
+        { label: 'Stamp', icon: 'stamp', action: mk('iconStamp') },
+        ...(AI ? [
           { sep: true },
-          { label: 'Zoom to Fit All Notes', icon: 'fit', hint: 'Shift 1', action: () => fitTo(visibleNotes()) },
-          { label: 'Reset Zoom (100%)', hint: MOD + '0', action: resetZoom },
-          { label: 'Toggle Overview Map', icon: 'map', checked: !!S.showMap, action: () => { S.showMap = !S.showMap; renderCanvas(); save(); } },
-        ]
-      },
-      {
-        label: 'Desks & Group Canvases', icon: 'layers',
-        sub: [
-          { head: 'Switch Desk', icon: 'desk' },
-          ...desks.map((d) => ({ label: `${d.title} (${d.notes.length})`, icon: 'desk', checked: d.id === S.activeId, action: () => switchTo(d.id) })),
-          ...(groups.length ? [{ sep: true }, { sec: 'Auto-Generated Groups' }, ...groups.map((g) => ({ label: `${g.title} (${g.notes.length})`, icon: 'layers', checked: g.id === S.activeId, action: () => switchTo(g.id) }))] : []),
-          { sep: true },
-          { label: 'New Desk…', icon: 'plus', action: newDesk },
-        ]
-      },
-      {
-        label: 'Save & Cloud Sync', icon: 'cloud',
-        sub: [
-          { head: 'Workspace Persistence', icon: 'cloud' },
-          { label: 'Save Desk to File…', icon: 'download', hint: MOD + 'S', action: saveWorkspaceToFile },
-          { label: 'Open Desk File…', icon: 'file', action: openWorkspaceFromFile },
-          { label: 'Export Desk as Markdown…', icon: 'copy', action: exportDeskMarkdown },
-          { label: 'Send Desk to Another App…', icon: 'send', action: () => window.PaperDeskSend?.open('desk') },
-          { sep: true },
-          { label: 'Cloud Sync & Backup Settings…', icon: 'cloud', action: enhancedSyncDialog },
-          { label: 'Install PaperDesk as App (PWA)…', icon: 'download', action: triggerOrShowPwaInstall },
-        ]
-      },
-      { sep: true },
-      { label: 'Undo', icon: 'undo', hint: MOD + 'Z', disabled: !S.undo.length, action: undo },
-      { label: 'Redo', icon: 'redo', hint: MOD + 'Y', disabled: !S.redo.length, action: redo },
+          { label: 'Chart', icon: 'chart', action: () => AI.newChart(at) },
+          { label: 'Dictate', icon: 'mic', hint: 'D', action: () => AI.dictate(at) },
+          { label: 'Create with AI…', icon: 'sparkle', hint: 'A', action: () => AI.open({ at }) },
+        ] : []),
+      ] },
+    ];
+  }
+  /** The desk's file and sharing actions (background menu Desk ▸ and the More menu). */
+  function fileItems() {
+    return [
+      { label: 'Save desk to file…', icon: 'download', hint: MOD + 'S', action: saveWorkspaceToFile },
+      { label: 'Open desk file…', icon: 'file', action: openWorkspaceFromFile },
+      { label: 'Export as Markdown…', icon: 'copy', action: exportDeskMarkdown },
+      { label: 'Send desk to an app…', icon: 'send', action: () => window.PaperDeskSend?.open('desk') },
     ];
   }
 
-  /* Build Note Context Menu Items */
+  /* ------------------------------------------------------------------ background menu */
+  function buildCanvasContextMenu(worldPt) {
+    const board = activeBoard();
+    const view = App.viewGroup(board.viewMode);
+    const F = window.PaperDeskFences;
+    const viewPart = view === 'canvas' ? [
+      { label: S.tool === 'draw' ? 'Stop drawing' : 'Draw', icon: 'pen', hint: 'P', action: () => setTool(S.tool === 'draw' ? 'select' : 'draw') },
+      { label: 'Select all', icon: 'cursor', hint: MOD + 'A', action: () => App.setSelection(visibleNotes().map((n) => n.id)) },
+      ...(!board.isGroup ? [{ label: 'Arrange', icon: 'tidy', sub: [{ head: 'Arrange', icon: 'tidy' }, ...arrangeItems(board)] }] : []),
+      ...(F && !board.isGroup ? F.viewItems(board).slice(0, 1) : []),
+      { label: 'Zoom to fit', icon: 'fit', hint: 'Shift 1', action: () => fitTo(visibleNotes()) },
+      { label: 'Overview map', icon: 'map', checked: !!S.showMap, action: () => { S.showMap = !S.showMap; renderCanvas(); save(); } },
+    ] : view === 'kanban' && window.PaperDeskColumns?.laneMode(board) === 'column' && !board.isGroup ? [
+      { label: 'Add column…', icon: 'plus', action: () => $('#structured [data-kb-newcol]')?.click() },
+    ] : view === 'calendar' ? [
+      { label: 'Go to today', icon: 'calendar', action: () => $('#structured [data-kb-cal="0"]')?.click() },
+    ] : [];
+    return [
+      { head: board.title, icon: board.isGroup ? 'layers' : 'desk' },
+      { label: 'Add', icon: 'plus', sub: [{ head: 'Add', icon: 'plus' }, ...addItems(worldPt)] },
+      ...(viewPart.length ? [{ sep: true }, ...viewPart] : []),
+      { sep: true },
+      ...(!board.isGroup ? [{ label: 'Desk', icon: 'desk', sub: [
+        { head: board.title, icon: 'desk' },
+        { label: 'Desk style…', icon: 'palette', action: () => window.PaperDeskLook?.open() },
+        { label: 'Rename, duplicate or delete…', icon: 'type', action: () => App.deskMenu({ x: innerWidth / 2 - 100, y: innerHeight / 3 }, board.id) },
+        { sep: true },
+        ...fileItems(),
+      ] }] : []),
+      { label: 'Undo', icon: 'undo', hint: MOD + 'Z', disabled: !S.undo.length, action: undo },
+      { label: 'Redo', icon: 'redo', hint: MOD + 'Shift Z', disabled: !S.redo.length, action: redo },
+    ];
+  }
+  /** Arrange: in a grid (any desk), by column and inside frames (fences.js), and put back after an old "Tidy up". */
+  function arrangeItems(board) {
+    return [
+      { label: 'Arrange in a grid', icon: 'grid', action: App.arrangeGrid },
+      ...(window.PaperDeskFences ? window.PaperDeskFences.arrangeItems(board) : []),
+      ...(board.tidy ? [{ sep: true }, { label: 'Put notes back where they were', icon: 'undo', action: App.restoreTidy }] : []),
+    ];
+  }
+
+  /* ------------------------------------------------------------------ note menu */
+  function openLabel(n) {
+    return n.type === 'voice' ? (n.recording ? 'Stop recording' : n.playing ? 'Pause' : 'Play')
+      : n.type === 'audio' || n.type === 'video' ? (n.playing ? 'Pause' : 'Play')
+      : n.type === 'alarm' ? 'Ring now'
+      : n.type === 'calendar' ? 'Export event (.ics)'
+      : n.type === 'appShortcut' ? 'Launch app'
+      : n.type === 'emailLink' ? 'Write the email'
+      : ['webPreview', 'hyperlink', 'bookmark'].includes(n.type) ? 'Open website'
+      : `Open in ${(TYPES[n.type] || TYPES.text).app}`;
+  }
+  function dueItems(n) {
+    const KB = window.PaperDeskColumns, PL = window.PaperDeskPlanning;
+    const set = (d) => () => { pushUndo(); if (d) n.due = d; else { delete n.due; delete n.dueTime; } renderAll(); };
+    const t = P.todayIso();
+    return [
+      { head: n.due ? `Due ${P.parseIso(n.due).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}${n.dueTime ? ' ' + n.dueTime : ''}` : 'Due date', icon: 'clock' },
+      { label: 'Pick a date…', icon: 'calendar', action: () => KB?.dueDialog(n) },
+      { label: 'Today', checked: n.due === t, action: set(t) },
+      { label: 'Tomorrow', checked: n.due === P.addDays(t, 1), action: set(P.addDays(t, 1)) },
+      { label: 'Next week', checked: n.due === P.addDays(P.mondayOf(t), 7), action: set(P.addDays(P.mondayOf(t), 7)) },
+      ...(PL ? [{ label: n.repeat ? `Repeats ${P.repeatLabel(n.repeat)}…` : 'Repeat…', icon: 'refresh', action: () => PL.menuItems(n).find((x) => x.icon === 'refresh')?.action() }] : []),
+      ...(n.due ? [{ sep: true }, { label: 'No due date', icon: 'x', action: set('') }] : []),
+    ];
+  }
   function buildNoteContextMenu(n) {
     const t = TYPES[n.type] || TYPES.text;
     const owner = ownerBoard(n.id);
     const otherDesks = S.boards.filter((d) => d !== owner);
-
-    const execLabel = n.type === 'voice' ? (n.recording ? 'Stop Recording' : n.playing ? 'Pause Voice Memo' : 'Play Voice Memo')
-      : n.type === 'audio' || n.type === 'video' ? (n.playing ? 'Pause Media' : 'Play Media')
-      : n.type === 'alarm' ? 'Test / Ring Reminder Now'
-      : n.type === 'calendar' ? 'Export Event (.ics)'
-      : n.type === 'appShortcut' ? 'Launch Application'
-      : n.type === 'emailLink' ? 'Compose / Send Email'
-      : ['webPreview', 'hyperlink', 'bookmark'].includes(n.type) ? 'Open Website in New Tab'
-      : 'Open / Execute Note';
-
+    const KB = window.PaperDeskColumns;
+    const pri = n.priority;
+    const columnSub = KB && owner ? KB.columnItems(n, owner) : [];
     return [
       { head: `${t.label}: ${n.title || 'Untitled'}`, icon: t.icon },
-      { label: 'Quick Look Preview', icon: 'eye', hint: 'Space', action: () => openPreview(n.id) },
-      { label: 'Colour and Style…', icon: 'tag', action: () => { select(n.id); window.PaperDeskLook?.open('sel'); } },
-      { label: 'Send to Another App…', icon: 'send', hint: 'S', action: () => window.PaperDeskSend?.open('note', n.id) },
-      ...(window.PaperDeskAI ? [{ label: 'AI', icon: 'sparkle', sub: [{ head: 'AI actions', icon: 'sparkle' }, ...window.PaperDeskAI.noteItems(n)] }] : []),
-      { label: 'Expand to Full Canvas', icon: 'expand', hint: 'F', action: () => maximize(n.id) },
-      { label: execLabel, icon: 'external', action: () => FB.enhancedOpenNative(n) },
-      ...(n.type === 'voice' ? [{ label: n.recording ? 'Stop Microphone Recording' : 'Record Microphone Audio', icon: 'mic', action: () => FB.toggleVoiceRecording(n) }] : []),
-      ...(n.type === 'webPreview' ? [{ label: n.meta?.liveIframe ? 'Reload Live Page' : 'Show Live Page', icon: 'refresh', action: () => App.reloadPreview(n) }, ...(n.meta?.liveIframe ? [{ label: 'Show Simple Card', icon: 'globe', action: () => { pushUndo(); n.meta.liveIframe = false; renderAll(); } }] : [])] : []),
+      { label: openLabel(n), icon: 'external', hint: 'Enter', action: () => FB.enhancedOpenNative(n) },
+      ...(n.type === 'voice' && !n.recording ? [{ label: 'Record', icon: 'mic', action: () => FB.toggleVoiceRecording(n) }] : []),
+      ...(n.type === 'webPreview' ? [{ label: n.meta?.liveIframe ? 'Reload the live page' : 'Show the live page', icon: 'refresh', action: () => App.reloadPreview(n) }] : []),
+      { label: 'Quick look', icon: 'eye', hint: 'Space', action: () => openPreview(n.id) },
+      { label: 'Expand', icon: 'expand', hint: 'F', action: () => maximize(n.id) },
+      ...(n.type === 'text' && window.PaperDeskFocus ? [{ label: 'Focus mode', icon: 'type', hint: 'W', action: () => window.PaperDeskFocus.open(n) }] : []),
       { sep: true },
-      { label: 'Edit Title Inline', icon: 'type', hint: 'Enter', action: () => { select(n.id); $(`.note[data-id="${n.id}"] .pd-inline-title`)?.focus(); } },
-      { label: 'Start Interactive Link from Note', icon: 'link', action: () => { setTool('link'); S.pendingLink = n.id; renderCanvas(); } },
-      { label: 'Link to Note (Dialog)…', icon: 'layers', action: () => linkDialog(n.id) },
-      {
-        label: 'Badges & Markers', icon: 'tag',
-        sub: [
-          { head: 'Toggle Badges', icon: 'tag' },
-          ...BADGES.map((b) => ({
-            label: b.label,
-            icon: b.icon,
-            checked: App.hasBadge(n, b.id),
-            action: () => toggleBadge(n.id, b.id),
-          })),
-        ]
-      },
-      ...(window.PaperDeskColumns ? window.PaperDeskColumns.noteMenuItems(n) : []),
-      {
-        label: 'Move to Desk', icon: 'move',
-        sub: otherDesks.length
-          ? otherDesks.map((d) => ({
-              label: `${d.title} (${d.notes.length})`,
-              icon: 'desk',
-              action: () => App.moveNoteToDesk(n, d),
-            }))
-          : [{ label: 'New Desk…', icon: 'plus', action: newDesk }]
-      },
+      ...(KB ? [{ label: n.done ? 'Mark not done' : 'Mark done', icon: 'check', checked: !!n.done, action: () => KB.toggleDone(n) }] : []),
+      ...(P ? [{ label: 'Due date', icon: 'clock', hint: n.due ? P.parseIso(n.due).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '', sub: dueItems(n) }] : []),
+      ...(P ? [{ label: 'Priority', icon: 'flag', hint: pri ? P.PRIORITY_LABEL[pri] : '', sub: [{ head: 'Priority', icon: 'flag' },
+        ...P.PRIORITIES.map((p) => ({ label: P.PRIORITY_LABEL[p], checked: pri === p, action: () => { pushUndo(); n.priority = p; renderAll(); } })),
+        { label: 'No priority', checked: !pri, action: () => { pushUndo(); delete n.priority; renderAll(); } }] }] : []),
+      ...(KB ? [{ label: 'Tags…', icon: 'tag', hint: (n.tags || []).slice(0, 2).map((x) => '#' + x).join(' '), action: () => KB.tagsDialog(n) }] : []),
+      { label: 'Badges', icon: 'star', sub: [{ head: 'Badges', icon: 'star' }, ...BADGES.map((b) => ({ label: b.label, icon: b.icon, checked: App.hasBadge(n, b.id), action: () => toggleBadge(n.id, b.id) }))] },
+      { label: 'Move to', icon: 'move', sub: [
+        { head: 'Move to', icon: 'move' },
+        ...(columnSub.length ? [{ label: 'Column', icon: 'kanban', sub: [{ head: 'Column', icon: 'kanban' }, ...columnSub] }] : []),
+        { label: 'Desk', icon: 'desk', sub: [{ head: 'Desk', icon: 'desk' },
+          ...(otherDesks.length ? otherDesks.map((d) => ({ label: d.title, icon: 'desk', hint: String(d.notes.length), action: () => App.moveNoteToDesk(n, d) })) : [{ label: 'No other desks yet', disabled: true }]),
+          { sep: true }, { label: 'New desk…', icon: 'plus', action: newDesk }] },
+      ] },
       { sep: true },
-      { label: 'Duplicate Note', icon: 'copy', action: () => duplicateNote(n) },
-      { label: n.badges.includes('pin') ? 'Unpin Position' : 'Pin Note in Place', icon: 'pin', checked: n.badges.includes('pin'), action: () => toggleBadge(n.id, 'pin') },
-      { label: 'Bring to Front', icon: 'up', action: () => bringNoteToFront(n) },
-      { label: 'Zoom to Note', icon: 'fit', action: () => fitTo([n], 1.35) },
+      { label: 'Link to…', icon: 'link', action: () => linkDialog(n.id) },
+      { label: 'Style…', icon: 'palette', action: () => { select(n.id); window.PaperDeskLook?.open('sel'); } },
+      ...(window.PaperDeskAI ? [{ label: 'AI', icon: 'sparkle', sub: [{ head: 'AI', icon: 'sparkle' }, ...window.PaperDeskAI.noteItems(n)] }] : []),
+      { label: 'Send to an app…', icon: 'send', hint: 'S', action: () => window.PaperDeskSend?.open('note', n.id) },
+      ...(canvasView() ? [
+        { sep: true },
+        { label: 'Bring to front', icon: 'up', action: () => bringNoteToFront(n) },
+        { label: 'Pin in place', icon: 'pin', checked: n.badges.includes('pin'), action: () => toggleBadge(n.id, 'pin') },
+        { label: 'Zoom to note', icon: 'fit', action: () => fitTo([n], 1.35) },
+      ] : []),
       { sep: true },
-      { label: 'Delete Note', icon: 'trash', hint: 'Del', danger: true, action: () => deleteNote(n.id) },
+      { label: 'Duplicate', icon: 'copy', action: () => duplicateNote(n) },
+      { label: 'Delete', icon: 'trash', hint: 'Del', danger: true, action: () => deleteNote(n.id) },
     ];
   }
 
@@ -204,62 +210,70 @@
     renderAll();
   }
 
-  /* Global Right-Click Handler (Capture Phase so it overrides old behavior cleanly) */
+  /* ------------------------------------------------------------------ which menu a right-click opens */
   window.addEventListener('contextmenu', (e) => {
-    // A Kanban card being dragged by touch: a long press must not open a menu under the finger.
+    // A board card being dragged by touch: a long press must not open a menu under the finger.
     if (document.body.classList.contains('kb-dragging')) { e.preventDefault(); e.stopImmediatePropagation(); return; }
     // Text fields keep the browser's own menu (copy, paste, spelling).
     if (e.target.matches('input, textarea')) return;
+    const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
 
-    // 1. Right-click on a note on the canvas or in Structured Grid/List view
+    // A note on the canvas, or a card, row or cell anywhere in the other views
     const noteEl = e.target.closest('.note');
-    const structEl = e.target.closest('#structured [data-open]');
+    const structEl = e.target.closest('#structured [data-open], #structured [data-xp-note]');
     if (noteEl || structEl) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      const id = noteEl ? noteEl.dataset.id : structEl.dataset.open;
+      stop();
+      const id = noteEl ? noteEl.dataset.id : structEl.dataset.open || structEl.dataset.xpNote;
       const n = findNote(id);
       if (!n) return;
-      select(id);
+      if (noteEl) select(id); else S.sel = id;
       showContextMenuAt(e.clientX, e.clientY, buildNoteContextMenu(n));
       return;
     }
 
-    // 2. Right-click on a Group Tab or Desk Tab in Topbar
+    // A column: a board column's header or a canvas frame's title opens the column menu (the same as their "⋯")
+    const colHead = e.target.closest('#structured .kb-col-head');
+    if (colHead) {
+      const key = colHead.closest('.kb-col')?.dataset.col ?? '';
+      const b = activeBoard();
+      if (window.PaperDeskColumns && (b.columns?.[key] || (key.startsWith('tag:') && key.length > 4))) { stop(); window.PaperDeskColumns.columnMenu({ x: e.clientX, y: e.clientY }, key); return; }
+    }
+    const frame = e.target.closest('#viewport .fence');
+    if (frame && e.target.closest('.fence-head, .fence-title, [data-fence-menu], header') && window.PaperDeskFences?.frameMenu) {
+      stop(); window.PaperDeskFences.frameMenu({ x: e.clientX, y: e.clientY }, frame.dataset.fence); return;
+    }
+
+    // A desk tab or an open cluster's tab
     const tabEl = e.target.closest('#tabs .tab');
     if (tabEl) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
+      stop();
       const tabId = tabEl.dataset.tab;
       if (String(tabId).startsWith('group:')) {
         const gName = tabId.slice(6);
         showContextMenuAt(e.clientX, e.clientY, [
-          { head: `Group: ${gName}`, icon: 'layers' },
-          { label: 'Open Group Canvas', icon: 'canvas', action: () => switchTo(tabId) },
-          { label: 'Rename Group…', icon: 'type', action: () => { switchTo(tabId); $('#group-rename')?.click(); } },
+          { head: `Cluster: ${gName}`, icon: 'layers' },
+          { label: 'Rename cluster…', icon: 'type', action: () => $('#group-rename')?.click() },
           { sep: true },
-          { label: 'Ungroup…', icon: 'x', danger: true, action: () => { switchTo(tabId); $('#group-ungroup')?.click(); } },
+          { label: 'Remove cluster…', icon: 'x', danger: true, action: () => $('#group-ungroup')?.click() },
         ]);
-      } else {
-        // the same desk menu as the desk button (rename, duplicate, delete with a question)
-        if (S.boards.some((x) => x.id === tabId)) App.deskMenu({ x: e.clientX, y: e.clientY }, tabId);
-      }
+      } else if (S.boards.some((x) => x.id === tabId)) App.deskMenu({ x: e.clientX, y: e.clientY }, tabId);
       return;
     }
 
-    // 3. Right-click on the Canvas or Structured View background
+    // The paper, or the background of any other view
     if (e.target.closest('#viewport, #structured')) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      const worldPt = activeBoard().viewMode === 'freeform' ? toWorld(e.clientX, e.clientY) : viewCenter();
+      stop();
+      const worldPt = canvasView() ? toWorld(e.clientX, e.clientY) : viewCenter();
       showContextMenuAt(e.clientX, e.clientY, buildCanvasContextMenu(worldPt));
     }
   }, true);
 
-  // Also wire the "+ Add" buttons (#add-btn, #phone-add, #fab) and openPalette so they open the Context Menu or create on-canvas notes without the old form popup
+  /** The Add button (and N): the one Add menu, above the button. */
   function enhancedOpenPalette(at = null) {
-    const addBtn = $('#add-btn');
-    const r = addBtn && addBtn.offsetParent ? addBtn.getBoundingClientRect() : { left: window.innerWidth / 2 - 120, top: window.innerHeight - 380 };
-    showContextMenuAt(r.left, r.top - 12, buildCanvasContextMenu(at || viewCenter()));
+    const addBtn = $('#add-btn')?.offsetParent ? $('#add-btn') : $('#fab')?.offsetParent ? $('#fab') : null;
+    const r = addBtn ? addBtn.getBoundingClientRect() : { left: window.innerWidth / 2 - 120, top: window.innerHeight - 380 };
+    showContextMenuAt(r.left, r.top - 12, [{ head: 'Add', icon: 'plus' }, ...addItems(at || viewCenter())]);
   }
+
+  window.PaperDeskMenus = { addItems, fileItems, noteMenu: buildNoteContextMenu, openAdd: enhancedOpenPalette, install: triggerOrShowPwaInstall, backup: enhancedSyncDialog };
 })();

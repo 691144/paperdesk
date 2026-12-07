@@ -32,19 +32,8 @@
     return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
   }
 
-  function ensureTopbarInstallBtn() {
-    const syncBtn = $('#sync-btn');
-    if (!syncBtn || $('#pd-install-btn')) return;
-    const btn = document.createElement('button');
-    btn.id = 'pd-install-btn';
-    btn.className = 'btn ghost';
-    btn.style.cssText = 'height:32px;padding:0 10px;font-size:12.5px;gap:6px';
-    btn.title = 'Install PaperDesk as a Desktop or Mobile App (PWA)';
-    btn.innerHTML = `${icon('download', 's16')}<span class="tidy-label">Install App</span>`;
-    btn.addEventListener('click', triggerOrShowPwaInstall);
-    syncBtn.parentNode.insertBefore(btn, syncBtn);
-    updateInstallBtnState();
-  }
+  // Installing is in the More menu (viewbar.js), not a button of its own in the top bar.
+  function ensureTopbarInstallBtn() {}
 
   function updateInstallBtnState() {
     const btn = $('#pd-install-btn');

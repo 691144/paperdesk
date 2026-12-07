@@ -1,5 +1,5 @@
 /* PaperDesk phone capture sheet — on a phone, the + button opens a bottom sheet of big one-tap actions
- * instead of the small Add menu: Note, Dictate, Voice memo, Photo, Task, Paste, Files, and "More…" for the full menu.
+ * instead of the small Add menu: Note, Dictate, Voice memo, Photo, Checklist, Paste, Picture or file, and "More…" for the full Add menu.
  * On wider screens nothing changes. Photo and Dictate reuse launch.js and the AI module.
  */
 (function () {
@@ -25,10 +25,10 @@
     { id: 'dictate', label: 'Dictate', icon: 'sparkle', run: () => window.PaperDeskAI?.dictate?.() },
     { id: 'voice', label: 'Voice memo', icon: 'mic', run: () => F.createNoteOnCanvas('voice') },
     { id: 'photo', label: 'Photo', icon: 'image', run: () => window.PaperDeskLaunch?.cameraDialog() },
-    { id: 'task', label: 'Task', icon: 'checklist', run: () => F.createNoteOnCanvas('checklist') },
+    { id: 'task', label: 'Checklist', icon: 'checklist', run: () => F.createNoteOnCanvas('checklist') },
     { id: 'paste', label: 'Paste', icon: 'clipboard', run: paste },
-    { id: 'files', label: 'Files', icon: 'file', run: () => A.pickFiles?.() },
-    { id: 'more', label: 'More…', icon: 'more', run: () => A.orig.openPalette() },
+    { id: 'files', label: 'Picture or file', icon: 'clip', run: () => A.pickFiles?.() },
+    { id: 'more', label: 'More…', icon: 'more', run: () => window.PaperDeskMenus?.openAdd() },   // the same Add menu as on a computer
   ];
 
   function open() {

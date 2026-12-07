@@ -4,9 +4,9 @@ An infinite, borderless desk for dumping thoughts, files, voice memos, web snaps
 
 ![The desk: notes of every kind on an endless sheet of paper, linked by lines](docs/screenshots/desk.png)
 
-| Kanban board | Dark slate theme | Phone |
+| Board | Dark slate theme | Phone |
 | --- | --- | --- |
-| ![The same notes as Kanban cards in Inbox, To do, Doing and Done](docs/screenshots/kanban.png) | ![The desk in the dark theme](docs/screenshots/dark.png) | ![PaperDesk on a phone](docs/screenshots/phone.png) |
+| ![The same notes as cards on the Board in Inbox, To do, Doing and Done](docs/screenshots/kanban.png) | ![The desk in the dark theme](docs/screenshots/dark.png) | ![PaperDesk on a phone](docs/screenshots/phone.png) |
 
 The screenshots show the example desk a fresh copy starts with; `node tools/screenshots.mjs` takes them again (with the local server running).
 
@@ -14,7 +14,7 @@ The screenshots show the example desk a fresh copy starts with; `node tools/scre
 
 1. Open **https://paperdesk-app.vercel.app/** (or run it locally, see the end of this file). If you used the old address, `691144.github.io/paperdesk`, open it once and click **Move my desks** in the banner (see [Moving from the old address](#moving-from-the-old-address)).
 2. Install it:
-   - **Windows / Mac / Linux (Edge or Chrome):** click the install icon in the address bar, or **Install App** in the top bar.
+   - **Windows / Mac / Linux (Edge or Chrome):** click the install icon in the address bar, or **… → Install as an app…** in the top bar.
    - **Android (Chrome):** menu → **Install app** / **Add to Home screen**.
    - **iPhone / iPad (Safari):** Share → **Add to Home Screen**.
 3. To sync: click the cloud button in the top bar → pick **Google Drive** or **OneDrive** → **Connect**, and approve once. Do the same on each device with the same account.
@@ -38,7 +38,7 @@ Privacy details: [web/privacy.html](web/privacy.html).
 
 ## Send to other apps
 
-Select notes (or none, for the whole desk) and press **S**, the paper-plane button on a note, **Send to…** on the selection bar, or right-click → *Send to Another App*. A guided dialog lists 55+ destinations and, for each, the ways that tool accepts new items, best first:
+Select notes (or none, for the whole desk) and press **S**, the paper-plane button on a note, **Send to…** on the selection bar, or right-click → *Send to an app…*. A guided dialog lists 55+ destinations and, for each, the ways that tool accepts new items, best first:
 
 | Route | How it works | Examples |
 | --- | --- | --- |
@@ -83,26 +83,48 @@ Text notes are written as Markdown and shown formatted on the card and in Quick 
 - **Backlinks**: the Info panel of Quick Look lists the notes that link to this one, and *unlinked mentions* of its title, each with a **Link** button.
 - **Renames keep links**: when you rename a note, every `[[old title]]` in every desk becomes `[[new title]]`.
 
-## Kanban, frames and tasks
+## Five views of the same notes
 
-Every desk can also be a Kanban board. The board is another **view** of the same notes, not a copy: a note's column, order, done state, due date and tags are fields of the note, so they sync, search and send like everything else.
+Every desk can be seen in five ways, picked in the top bar or with `1`–`5`: **Canvas**, **Board**, **Calendar**, **Grid** and **List**. They are views of the same notes, not copies: a note's column, order, done state, due date, priority and tags are fields of the note, so they sync, search and send like everything else, and every view uses the same words and the same menus.
 
-- **Kanban view** (`K`, or the board button among the views): columns of cards. Type in a column's box and press Enter to add a card (`#words` become tags, a lone web address becomes a link note); the `…` next to the box adds any other note type, including files. Drag cards between columns and columns to reorder them. Each column can collapse, change colour, be renamed, sorted by due date, or marked all done. Notes that are in no column wait in the **Inbox** column. Above the board: *Columns* or *Tags* (one column per tag: dragging a card retags it), card density (compact, normal, rich), column width, and *Hide done*.
-- **Cards show what the note is:** a picture, the ink, a mini chart, a waveform with a play button, the first page of a PDF, a progress bar and the first items of a checklist, the date of an event. Click a card to open it in Quick Look, where an extra **Task** section sets the column, done, due date and time, and tags.
-- **On the canvas** a note in a column shows a small column chip; click it to move the note. `[` and `]` move the selected notes one column left or right. Right-click → *Column*, *Mark done*, *Due date*, *Tags*.
-- **Frames** (`G` to show or hide; the *Frames* button in the top bar opens their menu) draw a frame behind the notes of each column, like desktop "fences". Drag a note into a frame to put it in that column, or out of every frame to send it back to the Inbox; double-click inside a frame to write a note in that column. Drag a frame's header onto another frame to reorder the columns, or anywhere else to place it freely; drag a corner to resize it. Moving a frame freely or resizing one switches the desk to *Free*. Roll a frame up to just its title bar. Layouts:
-  - **Even**: a symmetrical grid; every frame the same size.
-  - **Mosaic**: frames share a width, and each is as tall as its notes need, packed like masonry.
-  - **Free**: place and resize frames yourself; each frame still grows to fit its notes.
+- **Filter** (one menu, with a branch each for Type, Badge, Column, Priority, Due date and Desks, plus *Hide done notes*) applies to every view. Each active filter shows as a chip under the top bar; click its × to remove it, or *Clear all*.
+- **View** holds what changes how the current view draws the notes: *Group by*, *Sort*, *Card size*, *Equal heights*, *Details*, the calendar's *Columns*, the canvas's *Arrange* and frames, and **Saved views**. It only lists what applies to the view you are in.
+- **Right-click** a note anywhere (canvas, board, calendar, grid, list) for the same note menu: open, Quick look, expand, mark done, due date, priority, tags, badges, move to a column or desk, link, style, AI, send, duplicate, delete. Right-click a column's title (on the board or a frame on the canvas) for the same column menu.
 
-  The *Frames* menu also sets the number of frames per row and adds a frame. With frames on, *Tidy up* re-arranges the frames. Pinned notes stay where they are and the frames make room around them. The *Column* filter in the list-style views (grid, list, table) applies only there: the canvas and the Kanban board always show every column.
-- **Grid and List views** can group notes by column or by tag, and filter to one column.
-- **Checklist items** can have a due date and time, tags and one level of subtasks (the `…` on an item; Enter in a subtask adds the next one). Ticking every subtask ticks the item. Drag an item by its grip to reorder it, or out of the note onto the paper to **make it a card** (*Make it a card* is also in the item menu, in every view). Tags on items count in the Tags views and in search.
+### Canvas
+The paper: place, size and draw. **View → Arrange → In a grid** lines the notes up (undo with `Ctrl/⌘ Z`). Columns can be **shown as frames** (`G`, or **View → Show columns as frames**): a frame behind the notes of each column, like desktop "fences". Drag a note into a frame to put it in that column, or out of every frame to send it back to the Inbox; double-click inside a frame to write a note in that column. Drag a frame's header onto another frame to reorder the columns, or anywhere else to place it freely; drag a corner to resize it. **View → Frames**:
+  - **All the same size**: a grid of frames of one size.
+  - **Fit to their notes**: frames share a width, and each is as tall as its notes need, packed like masonry.
+  - **Free**: place and resize frames yourself; each frame can still grow to fit its notes.
+
+  Moving a frame freely or resizing one switches to *Free*. Pinned notes stay where they are and the frames make room around them. A note in a column shows a small column chip; click it to move the note. `[` and `]` move the selected notes one column left or right.
+
+### Board
+Lanes of cards (`2`, or `K`, which goes back to the previous view when pressed again). By default the lanes are the desk's columns, with an **Inbox** for notes in no column. **View → Group by** turns them into a lane per tag, priority, due date (Overdue, Today, Tomorrow, This week, Later, No date), type or badge. Type in a lane's box and press Enter to add a card there (`#words` become tags, a lone web address becomes a link note); the `…` next to the box adds any other note type, including files. Dragging a card to another lane sets that lane's value: its column, tag, priority, due date or badge. Columns can be dragged to reorder them; each can collapse, change colour, be renamed, sorted by due date, or marked all done.
+
+**Cards show what the note is:** a picture, the ink, a mini chart, a waveform with a play button, the first page of a PDF, a progress bar and the first items of a checklist, the date of an event. Click a card to open it in Quick Look, where an extra **Task** section sets the column, done, due date and time, and tags. **View → Card size** (small, medium, large) is shared by the Board, the Calendar and the Grid.
+
+### Calendar
+The same lanes, one per **day**, **week** or **month** (`3`; **Days / Weeks / Months** above the lanes, or **View → Columns**), with ‹ **Today** › to page through time. Before the first lane, **Overdue** (or **Earlier** when you page ahead), after the last one **Later**, and **No date** at the end; Overdue and Later show only when they hold something. Drag a card onto another lane to reschedule it (a date already inside that week or month is kept), or onto **No date** to clear it. Type in a lane's box to add a note due that day. With **Filter → Desks → All desks** it shows every desk.
+
+### Grid
+The same rich cards as the board, in a grid (`4`). **View → Equal heights** off lets each card be as tall as it needs (masonry). Group by and Sort make sections.
+
+### List
+On a computer, an explorer in three panes (`5`):
+- a **tree** with All notes, each desk with its Inbox and columns, every tag and every cluster;
+- the **notes** of the branch you picked, as compact rows or, with **View → Details**, an editable table (due date, priority, column, tags);
+- the **note** itself, editable, with its info, without covering the list.
+
+Up and Down move through the notes, Enter goes to the note, Space opens Quick Look and double-click expands. Drag a note onto a desk, column or tag in the tree to move or tag it. Drag the lines between the panes to resize them. On a phone the List view is a simple list.
+
+### Tasks
+- **Checklist items** can have a due date and time, tags and one level of subtasks (the `…` on an item; Enter in a subtask adds the next one). Ticking every subtask ticks the item. Drag an item by its grip to reorder it, or out of the note onto the paper to **make it a note** (*Make it a note* is also in the item menu, in every view). Tags on items count in the Tags views and in search.
 - **Moving a note to another desk** keeps its column when that desk has a column with the same name.
 
 ### Import from IzzyTasks
 
-In IzzyTasks, export a board (it saves a `.json` file). In PaperDesk open **Files & backup → Import IzzyTasks board…** and pick the file (several at once is fine). Each board becomes a new desk with the same columns, shown as frames:
+In IzzyTasks, export a board (it saves a `.json` file). In PaperDesk open **… → Sync and backup… → Files & backup… → Import IzzyTasks board…** and pick the file (several at once is fine). Each board becomes a new desk with the same columns, shown as frames:
 
 - tasks become cards, with their description, tags, done state, due date and time, and highlight colour;
 - a task with subtasks becomes a checklist; deeper levels of subtasks become the items' subtasks;
@@ -117,39 +139,31 @@ The search box understands operators next to ordinary words, for example `meetin
 | `type:` | note type, by id or label (`type:checklist`, `type:voice`) |
 | `tag:` | a note tag or a checklist item tag |
 | `desk:` | part of the desk name |
-| `col:` | part of a Kanban column name (`col:inbox` for notes in no column) |
+| `col:` | part of a column name (`col:inbox` for notes in no column) |
 | `priority:` | `high`, `medium` or `low` |
 | `due:` | `today`, `tomorrow`, `overdue`, `week`, `none`, `any`, `<7d` (within 7 days), `>3d` (more than 3 days away), or a date `2026-03-12` |
 | `is:` | `done`, `open`, `late`, `recurring` |
 | `has:` | `due`, `tags`, `priority`, `link`, `audio`, `image`, `tasks` |
 
-Search looks at the desk you are on. To search every desk, set **Scope** to *All desks* in a list, grid or details view.
+Search looks at the desk you are on. To search every desk, pick **Filter → Desks → All desks**.
 
-## Agenda and calendar
+## Group by, sort and saved views
 
-The calendar button in the top bar opens the **Agenda**: every open note and checklist item with a due date, from all desks. It is grouped as **Overdue**, **Today**, **Tomorrow**, **Next six days** and **Later**. From there you can tick an item off, move it to tomorrow, or open it. Ticking a recurring item moves it to its next date.
+- **Group by** (View menu): none, column, tag, priority, due date, type, badge, or desk. On the Board the groups are its lanes; in the Grid and the List they are sections. Groups keep their own order (Overdue before Later, desks and columns as on the tabs); the sort orders the notes inside each group.
+- **Sort** (Grid and List): newest, oldest, recently edited, title A–Z or Z–A, due soonest, priority, or column.
+- **Desks** (Filter menu): this desk, or all desks. Each card or row then shows its desk.
 
-Switch to **Month** for a calendar grid (weeks start on Monday). Drag an item onto another day to reschedule it. Dragging works with a mouse; on a phone, use **Tomorrow** in the agenda instead.
+In the List's details table you can edit **due date, priority, column and tags** right in the table. The choices are remembered on this device.
 
-## Views: sort, group and scope
-
-The list, grid and details views have three controls in the toolbar:
-
-- **Sort**: newest, oldest, recently edited, title A–Z or Z–A, due soonest, priority, or column.
-- **Group**: none, column, tag, type, badge, due date, or desk. Column and tag groups use the desk's columns and tags; in all desks they are grouped by desk and column.
-- **Scope**: this desk, or all desks. Each row or card shows its desk.
-
-In the details view you can edit **due date, priority, column and tags** right in the table. The choices are remembered on this device.
-
-**Saved views**: the layers button in the top bar saves the current setup under a name and applies it later with one click. A view remembers the layout (canvas, Kanban, grid, list…), the search text, the Type and Badge filters, sort, group and scope, and for Kanban the column filter, grouping and Hide done. Applying one changes the desk you are on. Saved views are kept on this device and are not synced.
+**Saved views** (View → Saved views) keep the current setup under a name and apply it later with one click: the view (Canvas, Board, Calendar, Grid, List), the search text, the filters, the grouping, sort and card size. Applying one changes the desk you are on. Saved views are kept on this device and are not synced.
 
 ## Badges, tags and one set of fields
 
 Badges are a quick way to set things that are stored once, on the note:
 
-- **Urgent** is priority High, **Verified** is Done (and moves the card to the Done column), and the other labels (Raised, Deadline, Review, Follow up, Question, Flagged, Significant) are ordinary tags (`raised`, `deadline`, `review`, `follow-up`, `question`, `flagged`, `significant`) that keep their icon and colour. So the badge filter, `tag:` search, the Kanban tag filter, the Details list and Send all see the same thing.
+- **Urgent** is priority High, **Verified** is Done (and moves the card to the Done column), and the other labels (Raised, Deadline, Review, Follow up, Question, Flagged, Significant) are ordinary tags (`raised`, `deadline`, `review`, `follow-up`, `question`, `flagged`, `significant`) that keep their icon and colour. So the badge filter, `tag:` search, the board's tag lanes, the Details list and Send all see the same thing.
 - **Star**, **Pin** and **Circle** stay as flags on the note.
-- Calendar, invitation and reminder notes keep their own editors, but their date and time also show up as the note's due date, so the Agenda, search and Send include them, and moving one anywhere moves it everywhere.
+- Calendar, invitation and reminder notes keep their own editors, but their date and time also show up as the note's due date, so the Calendar view, search and Send include them, and moving one anywhere moves it everywhere.
 - Files you add (pictures, PDFs, voice memos) are saved once on this device, not copied into every undo step.
 
 ## Priority, repeats and due dates
@@ -176,7 +190,7 @@ On a phone, the big **+** button opens a capture sheet instead of the small Add 
 
 ## Look: desk themes, note styles and colours
 
-The palette button in the top bar (or a note's colour button, or right-click → *Colour and Style*) opens **Look**:
+**… → Desk style…** in the top bar (or a note's *Style* button, or right-click → *Style…*) opens **Style**:
 
 - **Desk themes** (per desk): paper, grid, wood, leather, cork, chalkboard, glass, linen, blueprint.
 - **Note styles**: classic, sticky (post-it with a curl), lined, kraft, glass; and eight colours. Notes are opaque with a shadow; the tilt only shows while you move one.
@@ -199,7 +213,7 @@ Press **A** (or the sparkle button in the top bar) for the AI panel, **D** to di
 - **Storage:** models are kept in the browser's private storage for this site. PaperDesk checks there is room before a download and says how much is free; delete models you don't use in Models & settings.
 - **Languages:** Whisper chooses between the languages you tick (English and Greek by default) for each recording, or detects any language. Writing help answers in the language of your note.
 - **Privacy:** the browser's own speech recognition is not used (in Chrome it sends audio to Google). Recordings are transcribed on the device; nothing is uploaded.
-- **Task planning** (from IzzyTasks), on any card or note's AI menu: *Generate subtasks*, *How-to guide* (a short list of actions) and *Task results* (a draft, examples or a template that does the task). On a checklist item's `…` menu: *Generate subtasks* and *Task results*. In the Kanban view: **From a goal** turns a goal into a new column of cards, and a column's menu has *Suggest more cards*.
+- **Task planning** (from IzzyTasks), on any card or note's AI menu: *Generate subtasks*, *How-to guide* (a short list of actions) and *Task results* (a draft, examples or a template that does the task). On a checklist item's `…` menu: *Generate subtasks* and *Task results*. On the Board: **From a goal** turns a goal into a new column of notes, and a column's menu has *Suggest more notes (AI)…*.
 
 ### Claude (optional cloud model)
 
@@ -249,8 +263,8 @@ Push the change and the site updates in a minute or two (see [Hosting](#hosting)
 | `web/boot.js` | Opens the browser database (IndexedDB), moves old data out of localStorage, then loads the scripts in order |
 | `web/app.js`, `app.css` | The app: desks, notes, links, badges, ink, views, keyboard shortcuts, saving |
 | `web/columns-core.js` | Columns, card order (fractional ranks), tags and frame layout: Even, Mosaic, packing (no browser APIs; tested in Node) |
-| `web/kanban.js`, `kanban.css` | The Kanban view, card previews, column menus, quick add, column chips on the canvas, the Task section in Quick Look, grouping in Grid and List |
-| `web/fences.js` | Frames on the canvas: layouts, auto-fit, moving notes between columns by dragging |
+| `web/kanban.js`, `kanban.css` | The Board and Calendar views (lanes by column, tag, priority, due date, type, badge, or by day, week, month), the cards (also used by the Grid), column menus, quick add, column chips on the canvas, the Task section in Quick Look |
+| `web/fences.js` | Columns shown as frames on the canvas: layouts, auto-fit, moving notes between columns by dragging |
 | `web/tasks.js` | Checklist items with due dates, tags and subtasks; drag an item out to make a card |
 | `web/ai-tasks.js` | Task planning with AI: subtasks, how-to guides, task results, a column from a goal, more cards |
 | `web/izzy-import.js` | Imports an IzzyTasks board export into a new desk |
@@ -260,11 +274,12 @@ Push the change and the site updates in a minute or two (see [Hosting](#hosting)
 | `web/notelinks.js`, `notelinks.css` | Markdown on cards, `[[Note title]]` links and the picker, backlinks, renaming |
 | `web/search-core.js` | Search operators such as `tag:` `due:` `is:` `type:` (no browser APIs; tested in Node) |
 | `web/search.js` | Connects the search box to the operators |
-| `web/views.js`, `views.css` | Sort, group and scope for Grid, List and Details, and editable cells in Details |
-| `web/savedviews.js` | Saved views: a named layout, filters, sort, grouping and scope |
+| `web/views.js`, `views.css` | The shared view settings (filters, group by, sort, card size, scope) and the editable details table |
+| `web/viewbar.js` | The top bar's view switcher, Filter and View menus, filter chips, the More menu, and the `1`–`5` keys |
+| `web/explorer.js`, `explorer.css` | The List view on a computer: tree, notes and note panes |
+| `web/savedviews.js` | Saved views: a named view, filters, sort, grouping and scope |
 | `web/plan-core.js` | Priority, repeats and due-date urgency rules (no browser APIs; tested in Node) |
 | `web/planning.js`, `planning.css` | Priority, repeats and Move to tomorrow on notes and checklist items |
-| `web/agenda.js`, `agenda.css` | Agenda and month calendar of everything with a due date |
 | `web/sync-core.js` | Three-way merge and the sync loop (no browser APIs; tested in Node) |
 | `web/sync-cloud.js` | Google Drive and OneDrive sign-in and storage |
 | `web/sync.js` | When to sync, applying changes, the Sync dialog and top-bar status |
@@ -278,7 +293,7 @@ Push the change and the site updates in a minute or two (see [Hosting](#hosting)
 | `web/ai-asr-worker.js`, `ai-llm-worker.js`, `ai-image-worker.js` | Background threads for Whisper (transformers.js), the language model (WebLLM) and SD-Turbo (ONNX Runtime) |
 | `web/ai-store.js` | Model files in the browser's private file system |
 | `web/launch.js`, `capture.js`, `capture.css` | App shortcuts (Dictate, Camera), the Android share target, and the phone Add sheet |
-| `web/kanban-phone.js`, `kanban-phone.css` | Phone Kanban: menus as bottom sheets and the column jump strip |
+| `web/kanban-phone.js`, `kanban-phone.css` | The Board on a phone: menus as bottom sheets and the column jump strip |
 | `web/retrieve-core.js` | Word-ranking search that picks notes for "Ask my notes" (no browser APIs; tested in Node) |
 | `web/doctext.js` | Reads text from PDFs and pictures (pdf.js, Tesseract OCR) so search finds it |
 | `web/focus.js`, `focus.css` | Focus mode for writing long text notes |
@@ -307,8 +322,9 @@ Push the change and the site updates in a minute or two (see [Hosting](#hosting)
 | `A` | AI panel: create, summarize, ask about the desk, models and settings |
 | `D` | Dictate a note (speech to text on this device) |
 | `B` | Badge tray |
-| `K` | Kanban view of the desk (`K` again goes back) |
-| `G` | Show or hide frames around each column's notes |
+| `1`–`5` | Canvas, Board, Calendar, Grid, List |
+| `K` | Board view of the desk (`K` again goes back) |
+| `G` | Show or hide columns as frames on the canvas |
 | `[` `]` | Move the selected notes one column left or right |
 | `W` | Write in Focus mode: the selected text note, or a new document if nothing is selected |
 | `N` | Add anything |
@@ -316,7 +332,7 @@ Push the change and the site updates in a minute or two (see [Hosting](#hosting)
 | `Ctrl/⌘ V` | Paste onto the desk (links become web snapshots) |
 | `Ctrl/⌘ Z`, `Ctrl/⌘ Shift Z` | Undo, redo |
 | `Space` | Quick Look the selected note (Space again closes; ← → browse; `I` toggles info) |
-| `F` | Expand the selected note to fill the canvas (`F` or `Esc` to go back) |
+| `F` | Expand the selected note (`F` or `Esc` to go back) |
 | `Ctrl/⌘ A` | Select every note on the desk |
 | `Delete` | Delete the selected note or notes (undoable) |
 | `Ctrl/⌘ +` `-` `0`, `Shift 1` | Zoom in, out, reset, fit all notes |
@@ -332,9 +348,9 @@ node --test tests/*.test.js
 
 With the local server running (below), `node tools/device-checks.mjs` drives headless Edge or Chrome over the DevTools protocol, with nothing to install. It checks what unit tests cannot reach, each check in a browser of its own with an empty temporary profile:
 
-- `touch`: Kanban on a phone, with real touch events: swipes scroll, a long press drags, cards drop in columns, and the board scrolls at the edge.
+- `touch`: the Board on a phone, with real touch events: swipes scroll, a long press drags, cards drop in columns, and the board scrolls at the edge.
 - `signin`: renewing a Google sign-in in a small window, with Google played locally (no account needed).
-- `a11y`: roles and names in the accessibility tree (menus, Kanban, dialogs, the reminder alert, Focus mode), and no unnamed controls.
+- `a11y`: roles and names in the accessibility tree (menus, Board, Calendar, the List explorer, dialogs, the reminder alert, Focus mode), and no unnamed controls.
 - `permissions`: a reminder notification through the service worker, a voice memo with the fake microphone, and the screen snipper with the fake screen picker.
 - `move`: the hand-over from the old address, with two local addresses playing the two sites.
 - `trello`: one request with a made-up key, to confirm Trello accepts the Authorization header from a web page.

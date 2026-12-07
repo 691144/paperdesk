@@ -1,0 +1,52 @@
+/* PaperDesk List view: the explorer in three panes (explorer.js). */
+#structured.xp-on { overflow: hidden; }
+.xp { --xp-tree: 236px; --xp-list: 380px; height: 100%; display: grid; grid-template-columns: var(--xp-tree) 5px min(var(--xp-list), calc(100vw - var(--xp-tree) - 320px)) 5px minmax(0, 1fr); background: var(--paper); }
+.xp-tree, .xp-list { min-height: 0; overflow-y: auto; }
+.xp-tree { padding: 12px 8px 96px; background: var(--surface); border-right: 1px solid var(--line); }
+.xp-split { cursor: col-resize; background: transparent; position: relative; }
+.xp-split::after { content: ''; position: absolute; inset: 0 2px; background: var(--line); }
+.xp-split:hover::after { background: var(--accent); }
+.xp-sec { margin: 14px 8px 4px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
+.xp-item { display: flex; align-items: center; padding-left: calc(var(--lvl, 0) * 16px); }
+.xp-tw { flex: 0 0 22px; height: 28px; display: inline-grid; place-items: center; border: 0; background: transparent; color: var(--ink-3); cursor: pointer; border-radius: 6px; }
+span.xp-tw { cursor: default; }
+.xp-node { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.xp-node:hover { background: var(--hover, color-mix(in srgb, var(--ink) 6%, transparent)); }
+.xp-node[aria-current="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.xp-node.drop-on { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.xp-node .kb-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--kc); flex: 0 0 9px; margin: 0 3px; }
+.xp-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xp-count { color: var(--ink-3); font-size: 12px; font-weight: 400; }
+.xp-list { padding: 16px 12px 96px; }
+.xp-head { display: flex; align-items: baseline; gap: 10px; margin: 0 6px 10px; }
+.xp-head h2 { margin: 0; font-size: 18px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xp-head .count { color: var(--ink-3); font-size: 13px; white-space: nowrap; }
+.xp-group h3 { margin: 14px 6px 6px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.xp-group h3 small { color: var(--ink-3); font-weight: 400; }
+.xp-empty { padding: 32px 8px; text-align: center; }
+.xp-rows { display: flex; flex-direction: column; gap: 2px; }
+.xp-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; cursor: pointer; border: 1px solid transparent; }
+.xp-row:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.xp-row.sel { background: var(--surface); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); box-shadow: var(--shadow-1); }
+.xp-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.xp-row .tt { flex: 0 0 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; background: var(--surface-2, color-mix(in srgb, var(--ink) 6%, transparent)); color: var(--ink-2); }
+.xp-row .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.xp-row .main b { font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xp-row .main small { color: var(--ink-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xp-row.is-done .main b { text-decoration: line-through; color: var(--ink-3); }
+.xp-meta { display: flex; gap: 4px; flex-shrink: 0; max-width: 45%; overflow: hidden; }
+.xp-list .table-wrap { overflow-x: auto; }
+.xp-list tr.sel td { background: var(--accent-soft); }
+/* the note pane */
+.xview { container-type: inline-size; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--surface); }
+.xview[hidden] { display: none; }
+.xp .xview { border-left: 1px solid var(--line); }
+.xv-bar { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.xv-bar .title-in { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; border: 0; background: transparent; color: var(--ink); padding: 6px; border-radius: 6px; }
+.xv-bar .title-in:focus { outline: 2px solid var(--accent); }
+.xview .v-main { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.xview .v-stage { flex: 1; min-width: 0; overflow: auto; }
+.xview .v-info { width: 260px; flex-shrink: 0; overflow-y: auto; border-left: 1px solid var(--line); }
+/* a narrow note pane (small window, or a wide details list) puts the info under the note */
+@container (max-width: 680px) { .xview .v-main { flex-direction: column; overflow-y: auto; } .xview .v-stage { overflow: visible; } .xview .v-info { width: auto; border-left: 0; border-top: 1px solid var(--line); overflow: visible; } }
+.xv-empty { flex: 1; display: grid; place-content: center; justify-items: center; gap: 4px; text-align: center; }

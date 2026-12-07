@@ -477,16 +477,16 @@ const CHECKS = {
     await ESC(); await sleep(200);
     check('Escape closes the menu', !(await evaluate(`return document.querySelector('#menu').classList.contains('show');`)));
 
-    // Kanban: columns are named groups, each with a list of cards
+    // Board: columns are named groups, each with a list of cards
     await evaluate(`window.PaperDeskApp.setViewGroup('kanban'); await new Promise((r) => setTimeout(r, 600));`);
     const col = await axOf('#structured .kb-col.inbox');
     const lists = await axAll('#structured .kb-col.inbox', 'list');
     const cards = await axAll('#structured .kb-col.inbox .kb-list', 'listitem');
     const domCards = await evaluate(`return document.querySelectorAll('#structured .kb-col.inbox .kb-card').length;`);
-    check('a Kanban column is a group named with its title and card count', col?.role === 'group' && /^Inbox, \d+ cards?$/.test(col.name), `${col?.role} "${col?.name}"`);
+    check('a board column is a group named with its title and note count', col?.role === 'group' && /^Inbox, \d+ notes?$/.test(col.name), `${col?.role} "${col?.name}"`);
     check('its cards are a named list, one list item per card, each with a name', lists.length === 1 && lists[0].name === 'Inbox' && cards.length === domCards && cards.every((c) => c.name), `${lists.length} list, ${cards.length} of ${domCards} items`);
     gaps = await unnamed('#structured');
-    check('Kanban view: every control has a name', !gaps.length, gaps.slice(0, 6).join(' '));
+    check('Board view: every control has a name', !gaps.length, gaps.slice(0, 6).join(' '));
     // a card's menu, from its button: focus goes into the menu and comes back to the button
     await evaluate(`document.querySelector('#structured .kb-card [data-kb-cardmenu]').focus();`);
     await key('Enter', 'Enter', 13); await sleep(300);
@@ -495,14 +495,18 @@ const CHECKS = {
     const back = await evaluate(`return !!document.activeElement?.matches('[data-kb-cardmenu]');`);
     check('a card menu opens from the keyboard, and Escape returns focus to its button', cm.open && cm.inside && back, JSON.stringify({ ...cm, back }));
 
-    // the agenda (a dialog)
-    await evaluate(`window.PaperDeskAgenda.open(); await new Promise((r) => setTimeout(r, 400));`);
-    const ag = await axOf('#dlg');
-    gaps = await unnamed('#dlg');
-    check('the agenda is a dialog named "Agenda"', ag?.role === 'dialog' && ag.name === 'Agenda', `${ag?.role} "${ag?.name}"`);
-    check('agenda: every control has a name', !gaps.length, gaps.slice(0, 6).join(' '));
-    await ESC(); await sleep(200);
-    check('Escape closes the agenda', !(await evaluate(`return document.querySelector('#dlg').open;`)));
+    // the Calendar view: the same named columns, one per day, week or month
+    await evaluate(`window.PaperDeskApp.setViewGroup('calendar'); await new Promise((r) => setTimeout(r, 600));`);
+    const calCols = await axAll('#structured', 'group');
+    check('Calendar view: its columns are named groups', calCols.filter((g) => g.name && /\d+ notes?$/.test(g.name)).length >= 3, calCols.map((g) => g.name).slice(0, 4).join(' | '));
+    gaps = await unnamed('#structured');
+    check('Calendar view: every control has a name', !gaps.length, gaps.slice(0, 6).join(' '));
+    // the List view on a wide screen: an explorer with a named tree, the notes and the note
+    await evaluate(`window.PaperDeskApp.setViewGroup('list'); await new Promise((r) => setTimeout(r, 600));`);
+    const tree = await axOf('#structured .xp-tree');
+    check('List view: the tree is named navigation', tree?.role === 'navigation' && !!tree.name, `${tree?.role} "${tree?.name}"`);
+    gaps = await unnamed('#structured');
+    check('List view: every control has a name', !gaps.length, gaps.slice(0, 6).join(' '));
     // any dialog the app opens is named by its heading
     await evaluate(`window.PaperDeskApp.promptText('Rename desk', 'Name'); await new Promise((r) => setTimeout(r, 200));`);
     const pr = await axOf('#dlg');

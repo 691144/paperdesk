@@ -170,7 +170,7 @@
       { label: t.due ? `Due ${dueLabel(t)}…` : 'Due date…', icon: 'clock', action: () => dueDialog(t) },
       { label: K.tagsOf(t).length ? `Tags: ${K.tagsOf(t).map((g) => '#' + g).join(' ')}…` : 'Tags…', icon: 'tag', action: () => tagsDialog(t) }, ...(window.PaperDeskPlanning ? window.PaperDeskPlanning.menuItems(t) : []),
       { label: 'Add subtask', icon: 'plus', action: () => addSub(n, i) },
-      { label: 'Make it a card', icon: 'kanban', action: () => makeCard(n, i) },
+      { label: 'Make it a note', icon: 'kanban', action: () => makeCard(n, i) },
       ...(window.PaperDeskAITasks ? window.PaperDeskAITasks.itemMenuItems(n, i) : []),
       { sep: true },
       { label: 'Move up', icon: 'up', disabled: i === 0, action: () => moveItem(n, i, i - 1) },

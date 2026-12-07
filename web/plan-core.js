@@ -91,12 +91,6 @@
   /** Rank of a priority for sorting: high 0, medium 1, low 2, none 3. */
   const priorityRank = (p) => { const i = PRIORITIES.indexOf(p); return i < 0 ? PRIORITIES.length : i; };
 
-  /** Short weekday names, Monday first, in the given locale (undefined = the device's language). */
-  function weekdayNames(locale, style = 'short') {
-    const f = new Intl.DateTimeFormat(locale, { weekday: style });
-    return Array.from({ length: 7 }, (_, i) => f.format(new Date(2024, 0, 1 + i, 12)));   // 1 January 2024 was a Monday
-  }
-
   /** Recurring item: when it is ticked, it becomes open again on its next date. Returns true if it changed. */
   function advance(obj, now = new Date()) {
     if (!obj || !obj.done || !parseRepeat(obj.repeat)) return false;
@@ -115,40 +109,83 @@
     return true;
   }
 
-  /** Agenda buckets for dated, open items: overdue, today, tomorrow, the next six days, later. Empty buckets are dropped. */
-  function agendaBuckets(items, now = new Date()) {
-    const t = todayIso(now), tm = addDays(t, 1), wk = addDays(t, 7);
-    const defs = [
-      { key: 'late', title: 'Overdue' },
-      { key: 'today', title: 'Today' },
-      { key: 'tomorrow', title: 'Tomorrow' },
-      { key: 'week', title: 'Next six days' },
-      { key: 'later', title: 'Later' },
+  /* One set of due-date buckets for every view (Group by due date, the Filter, the Board's due lanes). */
+  const DUE_BUCKETS = [['late', 'Overdue'], ['today', 'Today'], ['tomorrow', 'Tomorrow'], ['week', 'This week'], ['later', 'Later'], ['', 'No date']];
+  /** The bucket of a due date: late, today, tomorrow, week (within 7 days), later, or '' (no date). A done item is never late. */
+  function dueBucket(due, done, now = new Date()) {
+    if (!due) return '';
+    const t = todayIso(now);
+    if (due < t) return done ? 'later' : 'late';
+    return due === t ? 'today' : due === addDays(t, 1) ? 'tomorrow' : due <= addDays(t, 7) ? 'week' : 'later';
+  }
+  /** The date a note gets when it is dropped into a bucket: null when that bucket cannot be chosen (Overdue). */
+  function dueForBucket(key, current, now = new Date()) {
+    const t = todayIso(now);
+    if (key === 'today') return t;
+    if (key === 'tomorrow') return addDays(t, 1);
+    if (key === 'week') return current && dueBucket(current, false, now) === 'week' ? current : addDays(t, 2);
+    if (key === 'later') return current && current > addDays(t, 7) ? current : addDays(t, 8);
+    if (key === '') return '';
+    return null;
+  }
+
+  /* The Calendar view: a board whose columns are days, weeks or months, plus columns for earlier, later and undated notes. */
+  const mondayOf = (s) => { const d = parseIso(s); return addDays(s, -((d.getDay() + 6) % 7)); };
+  /**
+   * Columns for scale 'day' (7 days), 'week' (6 weeks) or 'month' (6 months), moved by `offset` pages from today.
+   * Each: { key, start, end (exclusive), title, today } for a range; and { key: 'cal:before' | 'cal:after' | 'cal:none' }.
+   */
+  function calendarLanes(scale, offset = 0, now = new Date(), locale) {
+    const t = todayIso(now);
+    const lanes = [];
+    const fmt = (s, o) => parseIso(s).toLocaleDateString(locale, o);
+    if (scale === 'month') {
+      const first = `${t.slice(0, 8)}01`;
+      for (let i = 0; i < 6; i++) {
+        const start = addMonths(first, offset * 6 + i), end = addMonths(first, offset * 6 + i + 1);
+        const sameYear = start.slice(0, 4) === t.slice(0, 4);
+        lanes.push({ start, end, today: t >= start && t < end, title: fmt(start, sameYear ? { month: 'long' } : { month: 'long', year: 'numeric' }) });
+      }
+    } else if (scale === 'week') {
+      const mon = addDays(mondayOf(t), offset * 42);
+      for (let i = 0; i < 6; i++) {
+        const start = addDays(mon, i * 7), end = addDays(start, 7);
+        const k = offset * 6 + i;
+        const title = k === 0 ? 'This week' : k === 1 ? 'Next week' : `${fmt(start, { day: 'numeric', month: 'short' })} – ${fmt(addDays(end, -1), { day: 'numeric', month: 'short' })}`;
+        lanes.push({ start, end, today: t >= start && t < end, title });
+      }
+    } else {
+      const first = addDays(t, offset * 7);
+      for (let i = 0; i < 7; i++) {
+        const start = addDays(first, i), end = addDays(start, 1);
+        const title = start === t ? 'Today' : start === addDays(t, 1) ? 'Tomorrow' : fmt(start, { weekday: 'short', day: 'numeric', month: 'short' });
+        lanes.push({ start, end, today: start === t, title });
+      }
+    }
+    for (const l of lanes) l.key = 'cal:' + l.start;
+    const from = lanes[0].start, to = lanes[lanes.length - 1].end;
+    return [
+      { key: 'cal:before', title: from <= t ? 'Overdue' : 'Earlier', before: from },
+      ...lanes,
+      { key: 'cal:after', title: 'Later', after: to },
+      { key: 'cal:none', title: 'No date' },
     ];
-    const out = new Map(defs.map((d) => [d.key, { ...d, items: [] }]));
-    for (const it of items) {
-      if (!it.due || it.done) continue;
-      const key = it.due < t ? 'late' : it.due === t ? 'today' : it.due === tm ? 'tomorrow' : it.due <= wk ? 'week' : 'later';
-      out.get(key).items.push(it);
-    }
-    for (const b of out.values()) b.items.sort((a, c) => compareDue(a, c) || (a.title || '').localeCompare(c.title || ''));
-    return defs.map((d) => out.get(d.key)).filter((b) => b.items.length);
+  }
+  /** The key of the column a due date falls in. A done note before the range is not shown as overdue: it goes to Earlier. */
+  function calendarLaneOf(due, lanes) {
+    if (!due) return 'cal:none';
+    const first = lanes[1], last = lanes[lanes.length - 3];
+    if (due < first.start) return 'cal:before';
+    if (due >= last.end) return 'cal:after';
+    return lanes.find((l) => l.start && due >= l.start && due < l.end).key;
+  }
+  /** The due date for a note dropped on a calendar column: kept when it is already inside it, else the column's first day. null: not allowed. */
+  function dueForLane(key, current, lanes) {
+    if (key === 'cal:none') return '';
+    const l = lanes.find((x) => x.key === key);
+    if (!l || !l.start) return null;
+    return current && current >= l.start && current < l.end ? current : l.start;
   }
 
-  /** Weeks of a month for a calendar grid: arrays of 7 ISO dates, Monday first. Cells outside the month are included. */
-  function monthGrid(year, month) {
-    const offset = (new Date(year, month, 1, 12).getDay() + 6) % 7;   // Monday = 0
-    const days = new Date(year, month + 1, 0).getDate();
-    const weeks = Math.ceil((offset + days) / 7);
-    const start = new Date(year, month, 1 - offset, 12);
-    const out = [];
-    for (let w = 0; w < weeks; w++) {
-      const row = [];
-      for (let d = 0; d < 7; d++) { const c = new Date(start); c.setDate(start.getDate() + w * 7 + d); row.push(iso(c)); }
-      out.push(row);
-    }
-    return out;
-  }
-
-  return { monthGrid, agendaBuckets, PRIORITIES, PRIORITY_LABEL, priorityRank, compareDue, weekdayNames, pad2, iso, parseIso, todayIso, addDays, addMonths, parseRepeat, parseRepeatInput, repeatLabel, nextDue, urgency, advance };
+  return { DUE_BUCKETS, dueBucket, dueForBucket, calendarLanes, calendarLaneOf, dueForLane, mondayOf, PRIORITIES, PRIORITY_LABEL, priorityRank, compareDue, pad2, iso, parseIso, todayIso, addDays, addMonths, parseRepeat, parseRepeatInput, repeatLabel, nextDue, urgency, advance };
 });

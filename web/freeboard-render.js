@@ -372,7 +372,7 @@
       ${ctx ? `<span class="ctx">${esc(ctx)}</span>` : ''}
       ${n.type === 'webPreview' ? `<button class="mini" data-refresh aria-label="${n.meta?.liveIframe ? 'Reload the live page' : 'Show the live page'}" title="${n.meta?.liveIframe ? 'Reload the live page' : 'Show the live page'}">${icon('refresh', 's14')}</button>` : ''}
       <button class="mini max" data-ql aria-label="Quick Look" title="Quick Look (Space)">${icon('eye', 's14')}</button>
-      <button class="mini max" data-max aria-label="Expand to canvas" title="Expand to canvas (F)">${icon('expand', 's14')}</button>
+      <button class="mini max" data-max aria-label="Expand" title="Expand (F)">${icon('expand', 's14')}</button>
       ${n.badges.includes('star') ? `<span class="star" title="Starred">${icon('star', 'fill s14')}</span>` : ''}
       ${pinned ? `<span title="Pinned — position locked">${icon('pin', 's14')}</span>` : `<span class="grip">${icon('grip', 's14')}</span>`}
     </div>`;
@@ -496,12 +496,12 @@
     return orig.viewerStage(n, lg);
   }
 
-  for (const root of [$('#ql'), $('#maxview')]) {
+  for (const root of [$('#ql'), $('#maxview'), $('#xview')]) {
     root?.addEventListener('click', (e) => {
       const b = e.target.closest('[data-v="play"]');
       if (!b) return;
       e.stopImmediatePropagation();
-      const n = findNote(root.id === 'ql' ? S.previewId : S.maxId);
+      const n = App.viewerNote ? App.viewerNote(root) : findNote(root.id === 'ql' ? S.previewId : S.maxId);
       if (n) FB.togglePlayMedia(n);
     }, true);
   }

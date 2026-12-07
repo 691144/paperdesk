@@ -1,8 +1,8 @@
 /* PaperDesk saved views — a named combination of layout, filters, sort, grouping and scope.
  *
- * A view remembers: the layout of the desk you are on (canvas, Kanban, grid, list…), the search text,
- * the Type and Badge filters, sort / group / scope (views.js), and for Kanban the column filter,
- * grouping and Hide done. Pick one from the Views button in the top bar to apply it to the desk you are on.
+ * A view remembers: the view of the desk you are on (canvas, board, calendar, grid, list), the search text,
+ * the Type and Badge filters, and every view setting in views.js (sort, group by, scope, card size, layouts and
+ * the other filters). Pick one from View ▸ Saved views in the top bar to apply it to the desk you are on.
  * Saved views are kept on this device. A view with search text opens the search box, also on narrow screens
  * where it is folded into an icon, so a hidden search never filters the desk unseen. Deleting a view can be undone
  * from the toast, or later from the menu ("Bring back …") until the page is reloaded.
@@ -15,17 +15,14 @@
   const KEY = 'pd.savedViews';
   const load = () => { try { const v = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
   const store = (list) => { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch { toast('Could not save: this browser blocked storage'); } };
-  const kb = () => window.PaperDeskColumns;
-
-  const MODE = { freeform: 'Canvas', kanban: 'Kanban', symmetricalGrid: 'Even grid', gallery: 'Gallery', asymmetricalGrid: 'Mosaic', list: 'Compact list', detailsList: 'Details' };
+  const MODE = { freeform: 'Canvas', kanban: 'Board', calendar: 'Calendar', symmetricalGrid: 'Grid', gallery: 'Grid', asymmetricalGrid: 'Grid', list: 'List', detailsList: 'List' };
 
   function snapshot(name) {
-    const b = activeBoard(); const p = kb()?.pref || {};
+    const b = activeBoard();
     return {
       name, mode: b.isGroup ? null : b.viewMode,
       search: S.search || '', type: S.typeFilter || '', badge: S.badgeFilter || '',
       views: V.snapshot(),
-      kb: { colFilter: p.colFilter || '', groupBy: p.groupBy || 'column', hideDone: !!p.hideDone },
     };
   }
 
@@ -35,9 +32,9 @@
     S.search = v.search || ''; S.typeFilter = v.type || ''; S.badgeFilter = v.badge || '';
     const box = $('#search'); if (box) box.value = S.search;
     $('#search-box')?.classList.toggle('open', !!S.search);   // on narrow screens the box is folded away unless open
-    V.apply(v.views);
-    const k = kb();
-    if (k?.pref && v.kb) { Object.assign(k.pref, v.kb); k.savePref?.(); }
+    // Views saved before the settings were shared kept the board's own column filter, grouping and Hide done.
+    const old = v.kb ? { col: v.kb.colFilter || '', hideDone: !!v.kb.hideDone, ...(v.kb.groupBy === 'tag' ? { group: 'tag' } : {}) } : {};
+    V.apply({ ...old, ...v.views });
     S.sel = null; S.multi?.clear?.();
     renderAll({ preview: false });
     toast(`View: ${v.name}`);
@@ -83,16 +80,19 @@
     ]);
   }
 
-  function addButton() {
-    if ($('#views-btn')) return;
-    const b = document.createElement('button');
-    b.className = 'ib'; b.id = 'views-btn'; b.type = 'button';
-    b.setAttribute('aria-label', 'Saved views'); b.title = 'Saved views';
-    b.innerHTML = icon('layers');
-    b.addEventListener('click', () => menu(b));
-    const sync = $('#sync-btn'); if (sync) sync.parentNode.insertBefore(b, sync);
+  /** The saved views as menu items, for the View menu (viewbar.js). */
+  function items() {
+    const list = load();
+    return [
+      ...(list.length ? list.map((v) => ({ label: v.name, icon: 'layers', hint: v.mode ? MODE[v.mode] || '' : '', action: () => apply(v) }))
+        : [{ label: 'No saved views yet', disabled: true }]),
+      { sep: true },
+      { label: 'Save current view…', icon: 'plus', action: saveCurrent },
+      ...(list.length ? [{ label: 'Delete a view', icon: 'trash', sub: [{ head: 'Delete a view', icon: 'trash' },
+        ...list.map((v) => ({ label: v.name, danger: true, action: () => remove(v) }))] }] : []),
+      ...(deleted ? [{ label: `Bring back “${deleted.view.name}”`, icon: 'refresh', action: restore }] : []),
+    ];
   }
-  addButton();
 
-  window.PaperDeskSavedViews = { list: load, snapshot, apply, saveCurrent };
+  window.PaperDeskSavedViews = { list: load, snapshot, apply, saveCurrent, items, menu };
 })();

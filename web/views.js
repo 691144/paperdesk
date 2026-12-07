@@ -1,14 +1,18 @@
-/* PaperDesk views — sort, group and scope for the list, grid and details views, and editable cells in the details table.
+/* PaperDesk shared view settings — one set of choices for every view (the View and Filter menus in viewbar.js),
+ * plus grouping, sorting and the editable details table.
  *
- * - Sort: newest, oldest, recently edited, title A–Z / Z–A, due soonest, priority, column.
- * - Group: none, column, tag, type, badge, due date, desk. Groups come in their own fixed order (Overdue before
- *   Later, desks and columns as on the tabs), whatever the sort; the sort orders the notes inside each group.
- *   A note with several tags or badges shows under each. In one desk, column and tag are drawn by kanban.js;
- *   across all desks and on group tabs they are grouped here.
- * - Scope: this desk, or all desks (each card or row shows its desk). A group tab always shows its own notes.
+ * - Filter: hide done notes, priority, due date and (with one desk shown) column; the type and badge filters are
+ *   app.js's own, and the Desks branch is the scope below. viewbar.js shows them all as one menu and as chips.
+ * - Group by: none, column, tag, priority, due date, type, badge, desk. Groups come in their own fixed order
+ *   (Overdue before Later, desks and columns as on the tabs), whatever the sort; the sort orders the notes inside
+ *   each group. A note with several tags or badges shows under each. On the Board the groups are its lanes
+ *   (kanban.js); in the Grid and the List they are sections.
+ * - Sort (Grid and List): newest, oldest, recently edited, title A–Z / Z–A, due soonest, priority, column.
+ * - Card size (Board, Calendar, Grid), equal heights (Grid), details (List) and the calendar scale.
+ * - Scope: this desk, or all desks (each card or row shows its desk). A cluster tab always shows its own notes.
  * - Details table: due date, priority, column and tags are editable right in the table. A date is saved when
  *   you leave the box or press Enter, not at every keystroke, and the table keeps your place after saving.
- * The choices are remembered on this device.
+ * The choices are remembered on this device (localStorage "pd.views").
  */
 (function () {
   const A = window.PaperDeskApp, K = window.PDColumns, P = window.PDPlanCore;
@@ -17,14 +21,28 @@
 
   const KEY = 'pd.views';
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } };
-  const pref = Object.assign({ sort: 'newest', group: '', scope: 'desk' }, load());
-  const remember = () => { try { localStorage.setItem(KEY, JSON.stringify(pref)); } catch { /* storage blocked */ } };
+  const stored = load();
+  /* One set of view settings for every view: sort, group by, scope, card size, the filters that are not search, and
+     each view's own layout (grid heights, list details, calendar scale). Older Kanban settings move in once. */
+  const pref = Object.assign({ sort: 'newest', group: '', scope: 'desk', size: 'm', equal: true, details: true, calScale: 'week', calOffset: 0, hideDone: false, col: '', priority: '', due: '' }, stored);
+  if (!('size' in stored)) {
+    try {
+      const old = JSON.parse(localStorage.getItem('pd.kanban') || 'null') || {};
+      if (old.density) pref.size = old.density === 'compact' ? 's' : old.density === 'rich' ? 'l' : 'm';
+      if (old.hideDone) pref.hideDone = true;
+      if (old.colFilter) pref.col = old.colFilter;
+      if (old.groupBy === 'tag' && !pref.group) pref.group = 'tag';
+    } catch { /* nothing to bring over */ }
+  }
+  pref.calOffset = 0;   // the calendar opens on today
+  const remember = () => { try { const { calOffset, ...keep } = pref; localStorage.setItem(KEY, JSON.stringify(keep)); } catch { /* storage blocked */ } };
 
   const SORTS = [['newest', 'Newest first'], ['oldest', 'Oldest first'], ['edited', 'Recently edited'], ['title', 'Title A–Z'], ['titleDesc', 'Title Z–A'], ['due', 'Due soonest'], ['priority', 'Priority'], ['column', 'Column']];
-  const GROUPS = [['', 'Group: None'], ['column', 'Group: Column'], ['tag', 'Group: Tag'], ['type', 'Group: Type'], ['badge', 'Group: Badge'], ['due', 'Group: Due date'], ['desk', 'Group: Desk']];
+  const GROUPS = [['', 'None'], ['column', 'Column'], ['tag', 'Tag'], ['priority', 'Priority'], ['due', 'Due date'], ['type', 'Type'], ['badge', 'Badge'], ['desk', 'Desk']];
   const PRI = P.PRIORITY_LABEL;
-  const DUE_TITLE = { late: 'Overdue', today: 'Today', soon: 'Next two days', later: 'Later', done: 'Done', '': 'No date' };
-  const DUE_ORDER = ['late', 'today', 'soon', 'later', 'done', ''];
+  // Due-date groups: the shared buckets (plan-core.js), with done notes in a group of their own at the end.
+  const DUE_TITLE = { ...Object.fromEntries(P.DUE_BUCKETS), done: 'Done' };
+  const DUE_ORDER = [...P.DUE_BUCKETS.map((b) => b[0]).filter(Boolean), 'done', ''];
 
   /* ---------- lookups, built once per draw ---------- */
   // Owner desk, link groups and column positions for every note, so sorting and drawing rows do not search
@@ -83,9 +101,10 @@
       }
       case 'due': {
         // A done note is not "No date": it has its own group at the end.
-        const u = n.done && n.due ? 'done' : P.urgency(n.due, n.done);
+        const u = n.done && n.due ? 'done' : P.dueBucket(n.due, n.done);
         return [{ key: u, title: DUE_TITLE[u] || u, rank: DUE_ORDER.indexOf(u) }];
       }
+      case 'priority': { const r = P.priorityRank(n.priority); return [{ key: n.priority || '', title: n.priority ? PRI[n.priority] : 'No priority', rank: r }]; }
       case 'desk': return [{ key: o?.id || '', title: o?.title || 'Desk', rank: deskRank }];
       case 'column': {
         const i = colPos(n); const c = i >= 0 ? K.columnsOf(o)[i] : null;
@@ -126,17 +145,23 @@
   ext.arrangeNotes = arrangeNotes;
   ext.groupNotes = groupNotes;
 
-  // Sort, group and scope controls in the view's toolbar. A group tab has no scope to choose.
-  const sel = (name, label, opts, val) => `<select data-vw="${name}" aria-label="${label}">${opts.map(([v, t]) => `<option value="${v}" ${val === v ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
-  ext.structuredHead.push((board) => (board.viewMode === 'kanban' ? '' :
-    sel('sort', 'Sort', SORTS.map(([v, t]) => [v, 'Sort: ' + t]), pref.sort) +
-    sel('group', 'Group', GROUPS, pref.group) +
-    (board.isGroup ? '' : sel('scope', 'Scope', [['desk', 'Scope: This desk'], ['all', 'Scope: All desks']], pref.scope))));
-  document.addEventListener('change', (e) => {
-    const t = e.target;
-    if (!t.matches?.('[data-vw]')) return;
-    pref[t.dataset.vw] = t.value; remember(); renderAll({ preview: false });
+  /* ---------- filters that are not search (Filter menu, viewbar.js) ---------- */
+  // Column ids belong to one desk: the column filter applies on its own desk only, never across desks.
+  ext.filters.push((n, board) => {
+    if (pref.hideDone && n.done) return false;
+    if (pref.priority && (pref.priority === 'none' ? !!n.priority : n.priority !== pref.priority)) return false;
+    if (pref.due) {
+      const u = P.dueBucket(n.due, n.done);
+      if (pref.due === 'any' ? !n.due : pref.due === 'week' ? !['today', 'tomorrow', 'week'].includes(u) : pref.due === 'none' ? !!n.due : u !== pref.due) return false;
+    }
+    if (pref.col && !board.isGroup && !allDesks(board)) {
+      if (pref.col !== '__inbox' && !board.columns?.[pref.col]) return true;
+      const c = K.colOf(board, n);
+      if (pref.col === '__inbox' ? !!c : c !== pref.col) return false;
+    }
+    return true;
   });
+  const sortNotes = (list) => [...list].sort(CMP[pref.sort] || CMP.newest);
 
   /* ---------- details table with editable cells ---------- */
   const tagText = (n) => (n.tags || []).map((x) => '#' + x).join(', ');
@@ -160,7 +185,7 @@
   function renderTable(notes) {
     const b = A.activeBoard ? A.activeBoard() : null;
     const showDesk = !!b && (b.isGroup || allDesks(b));
-    return `<div class="table-wrap"><table class="details"><thead><tr><th>Note</th><th>Due</th><th>Priority</th><th>Column</th><th>Tags</th><th>Badges</th><th>Group</th><th>Opens with</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${notes.map((n) => rowHtml(n, showDesk)).join('')}</tbody></table></div>`;
+    return `<div class="table-wrap"><table class="details"><thead><tr><th>Note</th><th>Due</th><th>Priority</th><th>Column</th><th>Tags</th><th>Badges</th><th>Cluster</th><th>Opens with</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${notes.map((n) => rowHtml(n, showDesk)).join('')}</tbody></table></div>`;
   }
   ext.renderTable = renderTable;
 
@@ -223,8 +248,12 @@
 
   window.PaperDeskViews = {
     group: () => pref.group, scope: () => pref.scope, sort: () => pref.sort,
-    /** The sort, group and scope choices, for saved views. */
-    snapshot: () => ({ sort: pref.sort, group: pref.group, scope: pref.scope }),
-    apply: (o) => { for (const k of ['sort', 'group', 'scope']) if (o && o[k] !== undefined) pref[k] = o[k]; remember(); },
+    /** All view settings (read). set() changes one, remembers it and redraws. */
+    pref, SORTS, GROUPS,
+    set(k, v) { pref[k] = v; remember(); renderAll({ preview: false }); },
+    sortNotes, groupsFor, allDesks,
+    /** The view settings a saved view keeps. */
+    snapshot: () => ({ sort: pref.sort, group: pref.group, scope: pref.scope, size: pref.size, equal: pref.equal, details: pref.details, calScale: pref.calScale, hideDone: pref.hideDone, col: pref.col, priority: pref.priority, due: pref.due }),
+    apply: (o) => { for (const k of ['sort', 'group', 'scope', 'size', 'equal', 'details', 'calScale', 'hideDone', 'col', 'priority', 'due']) if (o && o[k] !== undefined) pref[k] = o[k]; remember(); },
   };
 })();

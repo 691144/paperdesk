@@ -1,23 +1,24 @@
-/* PaperDesk fences: on the canvas, a sizeable frame behind the notes of each
-   Kanban column, like the desktop utility Fences.
+/* PaperDesk frames: on the canvas, columns can be shown as frames, a sizeable
+   frame behind the notes of each column (the same columns as on the Board).
 
-   - Frames button (or G): show or hide frames.
+   - View > Show columns as frames (or G): show or hide them.
    - Drag a note into a frame to put it in that column (where you drop it
-     sets its place in the column, the same order as on the Kanban board);
+     sets its place in the column, the same order as on the Board);
      drag it out onto the paper to take it out (back to the Inbox). A note
      created by double-clicking inside a frame starts in that column.
-   - Layout (Frames menu):
-       Even grid  frames share one size, in rows (symmetrical), kept arranged
-       Mosaic     frames share a width, heights follow content, packed in
-                  columns (asymmetrical), kept arranged
-       Free       move and resize frames yourself; frames can fit their notes
-     In Even and Mosaic, notes inside each frame are laid out automatically,
+   - Layout (View > Frames):
+       All the same size   one size, in rows, kept arranged ("even")
+       Fit to their notes  one width, heights follow the notes, packed in
+                           columns, kept arranged ("mosaic")
+       Free                move and resize frames yourself; they can fit their notes
+     In the two arranged layouts, notes inside each frame are laid out automatically,
      and dragging a frame by its title onto another frame moves it to that
-     frame's place (and the Kanban columns follow). Dropping it on empty paper,
+     frame's place (and the Board's columns follow). Dropping it on empty paper,
      or dragging a corner to resize, switches the desk to Free. In Free,
      dragging the title moves the frame with its notes.
-   - Double-click a title to rename; the chevron rolls a frame up to its
-     title bar (its notes hide) and down again.
+   - Double-click a title to rename; the chevron collapses a frame to its
+     title bar (its notes hide) and expands it again. Right-click the title
+     (or its … button) for the column menu, the same as on the Board.
 
    Frames are stored on the column (board.columns[id].frame), the layout on
    the desk (board.fenceLayout, board.fencePerRow, board.fenceFit): all synced. */
@@ -185,7 +186,7 @@
     renderAll();
     const box = framesBox(b);
     requestAnimationFrame(() => fitTo([...b.notes.filter((n) => n.col), box], 1));
-    toast(mode === 'mosaic' ? 'Mosaic: frames share a width, heights follow their notes' : 'Even grid: every frame the same size', true);
+    toast(mode === 'mosaic' ? 'Frames fit their notes: one width, heights follow the notes' : 'Frames all the same size', true);
   }
 
   /** Even/Mosaic → Free, keeping every frame where it is (a resize or a free move asks for it). */
@@ -193,13 +194,13 @@
     b.fenceLayout = 'free';
     if (b.fenceFit === undefined) b.fenceFit = true;
     lastSig.delete(b);
-    toast(why === 'resize' ? 'Free layout: frames now keep the size you give them (Frames menu to go back to a grid)' : 'Free layout: frames now stay where you put them (Frames menu to go back to a grid)', true);
+    toast(why === 'resize' ? 'Free frames: they keep the size you give them (View menu to line them up again)' : 'Free frames: they stay where you put them (View menu to line them up again)', true);
   }
 
   /* ------------------------------------------------------------ show / hide */
   function setOn(v) {
     const b = activeBoard(); if (b.isGroup) return;
-    if (!v) { pushUndo(); b.fences = false; renderAll(); toast('Frames hidden (notes keep their columns)', true); return; }
+    if (!v) { pushUndo(); b.fences = false; renderAll(); toast('Columns no longer shown as frames (notes keep their columns)', true); return; }
     K.ensureColumns(b);
     const first = !K.columnsOf(b).some((c) => c.frame);
     if (first) { setLayout(b.fenceLayout || 'even'); return; }
@@ -209,7 +210,7 @@
     // Notes in a column but outside its frame (moved in another view) go in.
     if (!auto(b)) gatherStrays(b, K.cardsByColumn(b));
     renderAll();
-    toast('Frames on: drag notes into a frame to put them in that column', true);
+    toast('Columns shown as frames: drag a note into a frame to put it in that column', true);
   }
 
   /* ------------------------------------------------------------ keeping notes and frames in step */
@@ -290,7 +291,7 @@
         <div class="fence-head" data-fence-grip title="${free ? 'Drag to move with its notes' : 'Drag onto another frame to reorder, or anywhere else to place it freely'} · double-click to rename">
           <i class="kb-dot"></i><span class="fence-title">${esc(c.title)}</span><span class="kb-count">${counts[c.id] || 0}</span>
           <button type="button" class="ib sm" data-fence-roll aria-label="${c.rolled ? 'Unroll' : 'Roll up'}" title="${c.rolled ? 'Show its notes' : 'Roll up (hide its notes)'}">${icon(c.rolled ? 'chev-r' : 'collapse', 's14')}</button>
-          <button type="button" class="ib sm" data-fence-menu aria-label="Frame options" title="Frame options">${icon('more', 's14')}</button>
+          <button type="button" class="ib sm" data-fence-menu aria-label="Column options" title="Column options">${icon('more', 's14')}</button>
         </div>
         ${!c.rolled ? '<span class="fence-handle tl" data-fh="tl"></span><span class="fence-handle tr" data-fh="tr"></span><span class="fence-handle bl" data-fh="bl"></span><span class="fence-handle br" data-fh="br"></span>' : ''}
       </div>`;
@@ -413,57 +414,65 @@
     showMenu(btn, [
       { lbl: col.title },
       { label: 'Rename…', icon: 'type', action: () => KB.renameColumn(b, id) },
-      ...KB.colorItems(b, id),
+      { label: 'Colour', icon: 'palette', sub: [{ head: 'Colour', icon: 'palette' }, ...KB.colorItems(b, id)] },
       { sep: true },
-      ...(free ? [
-        { label: 'Tidy the notes in this frame', icon: 'tidy', disabled: !ms.length || !!col.rolled, action: () => tidyFrames([id]) },
-        { label: 'Fit this frame to its notes', icon: 'fit', checked: !f?.fixed && b.fenceFit !== false, action: () => { pushUndo(); if (f.fixed || b.fenceFit === false) { delete f.fixed; b.fenceFit = true; } else f.fixed = true; renderAll({ preview: false }); } },
-      ] : KB.orderItems(b, id, ['Move earlier', 'Move later'])),
-      { label: col.rolled ? 'Unroll' : 'Roll up', icon: 'collapse', action: () => toggleRolled(col) },
+      ...(free ? [] : KB.orderItems(b, id)),
+      { label: col.rolled ? 'Expand' : 'Collapse', icon: 'collapse', action: () => toggleRolled(col) },
       { label: shown.length && shown.length < ms.length ? `Select its ${shown.length} shown notes` : 'Select its notes', icon: 'cursor', disabled: !shown.length || !!col.rolled, action: () => A.setSelection(shown.map((n) => n.id)) },
+      ...(free ? [
+        { label: 'Arrange its notes', icon: 'tidy', disabled: !ms.length || !!col.rolled, action: () => tidyFrames([id]) },
+        { label: 'Fit the frame to its notes', icon: 'fit', checked: !f?.fixed && b.fenceFit !== false, action: () => { pushUndo(); if (f.fixed || b.fenceFit === false) { delete f.fixed; b.fenceFit = true; } else f.fixed = true; renderAll({ preview: false }); } },
+      ] : []),
       { sep: true },
-      { label: 'Delete column and frame…', icon: 'trash', action: () => KB.deleteColumnAsk(b, id, { after: () => pushOutLoose(b) }) },
+      { label: 'Delete column…', icon: 'trash', action: () => KB.deleteColumnAsk(b, id, { after: () => pushOutLoose(b) }) },
     ]);
   }
-  /** Rolled up here is the same synced flag as "collapsed" on the Kanban board. */
+  /** Collapsed here is the same synced flag as "collapsed" on the board. */
   function toggleRolled(col) { pushUndo(); if (col.rolled) delete col.rolled; else col.rolled = true; renderAll({ preview: false }); }
 
-  /* ------------------------------------------------------------ the Frames button and G */
-  function mainMenu(anchor) {
-    const b = activeBoard(); if (b.isGroup) { toast('Frames belong to a desk: open one of the desks in this group'); return; }
-    const per = b.fencePerRow || 0; const lay = layoutOf(b); const shown = on(b);
-    showMenu(anchor, [
-      { lbl: 'Frames: one per Kanban column' },
-      { label: 'Show frames  (G)', icon: 'fence', checked: shown, action: () => setOn(!shown) },
-      { sep: true },
-      { lbl: 'Layout' },
-      { label: 'Even grid: all the same size', icon: 'grid', checked: shown && lay === 'even', action: () => setLayout('even') },
-      { label: 'Mosaic: heights follow notes', icon: 'layers', checked: shown && lay === 'mosaic', action: () => setLayout('mosaic') },
-      { label: 'Free: place frames yourself', icon: 'move', checked: shown && lay === 'free', action: () => setLayout('free') },
-      ...(lay !== 'free' ? [{ label: `Frames per row: ${per || 'Auto'}…`, icon: 'kanban', action: async () => {
-        const v = await promptText('Frames per row', 'A number, or empty for automatic', per ? String(per) : '', 'Save', 'Auto');
-        if (v == null) return; const k = parseInt(v, 10); pushUndo(); if (k > 0) b.fencePerRow = Math.min(12, k); else delete b.fencePerRow; renderAll();
-      } }] : [
-        { label: 'Fit frames to their notes', icon: 'fit', checked: shown && b.fenceFit !== false, disabled: !shown, action: () => { pushUndo(); b.fenceFit = b.fenceFit === false; if (b.fenceFit) for (const c of K.columnsOf(b)) if (b.columns[c.id].frame) delete b.columns[c.id].frame.fixed; renderAll({ preview: false }); } },
-        { label: 'Tidy notes inside each frame', icon: 'tidy', disabled: !shown, action: () => tidyFrames() },
-      ]),
-      { sep: true },
-      { label: 'Add a frame (new column)…', icon: 'plus', action: async () => {
-        const v = await promptText('New frame', 'Column name', '', 'Add', 'e.g. Waiting'); if (!v) return;
-        pushUndo(); K.ensureColumns(b); K.addColumn(b, v); b.fences = true; ensureFrames(b); renderAll();
-      } },
-    ]);
+  /* ------------------------------------------------------------ the canvas part of the View menu (viewbar.js), and G */
+  async function addColumnFrame(b) {
+    const v = await promptText('New column', 'Name', '', 'Add column', 'e.g. Waiting'); if (!v) return;
+    pushUndo(); K.ensureColumns(b); K.addColumn(b, v); b.fences = true; ensureFrames(b); renderAll();
   }
-  $('#fence-btn')?.addEventListener('click', (e) => mainMenu(e.currentTarget));
-  // With frames on, "Tidy up" re-arranges the frames instead of scattering their notes.
-  $('#tidy-btn')?.addEventListener('click', (e) => { const b = activeBoard(); if (!on(b)) return; e.stopImmediatePropagation(); if (auto(b)) { pushUndo(); relayout(b, { force: true }); renderAll(); } else tidyFrames(); }, true);
+  /** "Show columns as frames" and, while shown, how the frames are laid out. */
+  function viewItems(b = activeBoard()) {
+    if (b.isGroup) return [];
+    const per = b.fencePerRow || 0; const lay = layoutOf(b); const shown = on(b);
+    return [
+      { label: 'Show columns as frames', icon: 'fence', hint: 'G', checked: shown, action: () => setOn(!shown) },
+      ...(shown ? [{ label: 'Frames', icon: 'grid', sub: [
+        { head: 'Frames', icon: 'fence' },
+        { label: 'All the same size', icon: 'grid', checked: lay === 'even', action: () => setLayout('even') },
+        { label: 'Fit to their notes', icon: 'layers', checked: lay === 'mosaic', action: () => setLayout('mosaic') },
+        { label: 'Free: place them yourself', icon: 'move', checked: lay === 'free', action: () => setLayout('free') },
+        { sep: true },
+        ...(lay !== 'free' ? [{ label: `Frames per row: ${per || 'Auto'}…`, icon: 'kanban', action: async () => {
+          const v = await promptText('Frames per row', 'A number, or empty for automatic', per ? String(per) : '', 'Save', 'Auto');
+          if (v == null) return; const k = parseInt(v, 10); pushUndo(); if (k > 0) b.fencePerRow = Math.min(12, k); else delete b.fencePerRow; renderAll();
+        } }] : [
+          { label: 'Fit frames to their notes', icon: 'fit', checked: b.fenceFit !== false, action: () => { pushUndo(); b.fenceFit = b.fenceFit === false; if (b.fenceFit) for (const c of K.columnsOf(b)) if (b.columns[c.id].frame) delete b.columns[c.id].frame.fixed; renderAll({ preview: false }); } },
+        ]),
+      ] }] : []),
+      { label: 'Add a column…', icon: 'plus', action: () => addColumnFrame(b) },
+    ];
+  }
+  /** Arrange items for the canvas: by column into frames, and inside each frame. */
+  function arrangeItems(b = activeBoard()) {
+    if (b.isGroup) return [];
+    const shown = on(b);
+    return [
+      { label: 'Arrange by column', icon: 'fence', action: () => { if (shown && auto(b)) { pushUndo(); relayout(b, { force: true }); renderAll(); toast('Frames lined up', true); } else setLayout(shown && !auto(b) ? 'even' : layoutOf(b) === 'free' ? 'even' : layoutOf(b)); } },
+      ...(shown && !auto(b) ? [{ label: 'Arrange inside each frame', icon: 'tidy', action: () => tidyFrames() }] : []),
+    ];
+  }
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || (e.key !== 'g' && e.key !== 'G')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || A.keyOf(e) !== 'g') return;
     const a = document.activeElement; if (a && a.matches('input, textarea, select, [contenteditable="true"]')) return;
     if ($$('dialog').some((d) => d.open) || S.previewId || S.maxId || activeBoard().viewMode !== 'freeform') return;
     e.preventDefault(); setOn(!on(activeBoard()));
   });
-  // Only isOn is used elsewhere (tasks.js: a checklist item dropped on the canvas lands in the frame under it).
-  window.PaperDeskFences = { isOn: (b = activeBoard()) => on(b) };
+  // isOn: tasks.js (a checklist item dropped on the canvas lands in the frame under it); the rest: viewbar.js and the right-click menu.
+  window.PaperDeskFences = { isOn: (b = activeBoard()) => on(b), viewItems, arrangeItems, frameMenu, setOn };
   renderAll();
 })();

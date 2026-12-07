@@ -572,7 +572,8 @@ dialog::backdrop { background: var(--scrim); }
 /* ------------------------------------------------------------------
    Medium widths
    ------------------------------------------------------------------ */
-@media (max-width: 1180px) { #history .hint, .tidy-label { display: none; } }
+@media (max-width: 1180px) { #history .hint { display: none; } }
+@media (max-width: 1100px) { #filter-btn > span:not(.fcount), #view-btn > span { display: none; } #filter-btn, #view-btn { padding: 0 9px; } }
 @media (max-width: 980px) { .search { width: 36px; padding: 0; justify-content: center; border-color: transparent; background: transparent; } .search input, .search kbd { display: none; } .search.open { position: absolute; left: 12px; right: 12px; width: auto; padding: 0 6px 0 10px; background: var(--surface); border-color: var(--accent); z-index: var(--z-local-3); } .search.open input { display: block; } }
 
 /* ------------------------------------------------------------------
@@ -581,10 +582,11 @@ dialog::backdrop { background: var(--scrim); }
 @media (max-width: 719px) {
   :root { --rail-h: 96px; }
   .topbar { gap: 4px; padding: 0 4px 0 6px; }
-  .topbar .brand, .tabs, .topbar .seg, #tidy-btn, .topbar .vdiv, .sync, #theme-btn { display: none !important; }
-  /* in the More menu instead, so the top bar fits a 360 px screen */
-  #fence-btn, #look-btn, #views-btn, #pd-install-btn { display: none !important; }
-  #ai-btn, #agenda-btn { width: 44px; height: 44px; }
+  .topbar .brand, .tabs, .topbar .seg, .topbar .vdiv, .sync { display: none !important; }
+  /* in the More menu instead (views, Filter, View), so the top bar fits a 360 px screen */
+  #filter-btn, #view-btn { display: none !important; }
+  #ai-btn { width: 44px; height: 44px; }
+  .filter-chips { padding: 6px 8px; }
   .desk-switch { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 44px; padding: 0 8px; border: 0; border-radius: 10px; background: transparent; font-size: 16px; font-weight: 600; text-align: left; }
   .desk-switch span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .phone-only { display: inline-grid !important; }
@@ -643,3 +645,27 @@ dialog::backdrop { background: var(--scrim); }
 #move-banner [data-move] { background: var(--accent); color: var(--on-accent); border: 0; }
 #move-banner[hidden] { display: none; }
 @media (max-width: 600px) { #move-banner { flex-wrap: wrap; } }
+
+/* ------------------------------------------------------------------
+   View bar: Filter and View buttons, the active filter chips (viewbar.js)
+   ------------------------------------------------------------------ */
+#filter-btn, #view-btn { height: 34px; gap: 6px; }
+#filter-btn.active { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.fcount { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-size: 11.5px; font-weight: 600; line-height: 18px; text-align: center; }
+.filter-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.filter-chips[hidden] { display: none; }
+.fchip { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 4px 0 10px; border-radius: 13px; background: var(--accent-soft); color: var(--accent); font-size: 12.5px; font-weight: 500; }
+.fchip .x { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 10px; background: transparent; color: inherit; cursor: pointer; }
+.fchip .x:hover, .fchip .x:focus-visible { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.fclear { height: 26px; font-size: 12.5px; }
+
+/* Grid: the board's cards in a grid (card size and equal heights from the View menu) */
+.cards.kb-grid { --gw: 250px; grid-template-columns: repeat(auto-fill, minmax(min(var(--gw), 100%), 1fr)); align-items: stretch; }
+.cards.kb-grid[data-size="s"] { --gw: 200px; }
+.cards.kb-grid[data-size="l"] { --gw: 330px; }
+.cards.kb-grid .kb-card { min-width: 0; }
+.cards.kb-grid.mosaic { display: block; columns: var(--gw); column-gap: 16px; }
+.cards.kb-grid.mosaic .kb-card { break-inside: avoid; margin-bottom: 16px; }
+.kb-grid[data-density="rich"] .kb-body { max-height: 300px; }
+.kb-grid[data-density="rich"] .kb-text { -webkit-line-clamp: 9; }
+.kb-grid[data-density="rich"] .kb-media { aspect-ratio: 4 / 3; }

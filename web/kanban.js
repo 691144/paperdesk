@@ -1,4 +1,4 @@
-/* PaperDesk Kanban: a board view of a desk, plus everything that lets the
+/* PaperDesk Board and Calendar: lanes of cards, plus everything that lets the
    other views work with columns.
 
    A column is a property of a note (note.col), not a container, so the same
@@ -6,20 +6,23 @@
    changes only that card (note.col and note.rank, see columns-core.js), and
    sync merges those fields like any other.
 
-   - Kanban view (K, or the board button in the top bar): columns, an Inbox
-     for notes without a column, quick add (type and press Enter), drag and
-     drop for cards and columns (mouse, pen and touch: press and hold), card
-     density, hide done, column width, group by column or by tag.
+   - Board view (2 or K): columns and an Inbox for notes without a column, or,
+     with View > Group by, a lane per tag, priority, due date, type or badge.
+     Quick add (type and press Enter) and drag and drop (mouse, pen and touch:
+     press and hold) set the lane's value; columns can be reordered.
+   - Calendar view (3): the same lanes, one per day, week or month (View >
+     Columns), with Overdue, Later and No date; dropping a card sets its date.
      Keyboard: Enter or Space opens a card, Alt+Up/Down moves it in its
      column, Alt+Left/Right (or [ / ]) to the next column; moves are announced.
    - Canvas: a column chip on every note (click it to change column), and
      [ / ] to move the selected notes one column left or right.
-   - Grid and list: "Group by column / tag" and a column filter.
+   - Grid: the same cards (cardHtml), at the shared card size.
    - Quick Look: a Task section with column, done, due date and tags.
    - Right-click menu: Column, Mark done, Due date, Tags.
 
-   Device-only preferences (density, width, collapsed columns) live in
-   localStorage "pd.kanban". */
+   Card size, grouping, filters and the calendar scale are the shared view
+   settings (views.js). Collapsed Inbox and tag lanes are kept on this device
+   in localStorage "pd.kanban"; a real column's collapse is synced. */
 (function () {
   'use strict';
   const A = window.PaperDeskApp, K = window.PDColumns, P = window.PDPlanCore, NF = window.PDNoteFacts;
@@ -32,9 +35,22 @@
   // "rolled" flag, the same one that rolls up its frame on the canvas (one idea, one place).
   const PREF_KEY = 'pd.kanban';
   const loadPref = () => { try { return JSON.parse(localStorage.getItem(PREF_KEY) || 'null') || {}; } catch { return {}; } };
-  const pref = Object.assign({ density: 'normal', hideDone: false, width: 'default', groupBy: 'column', collapsed: {}, colFilter: '' }, loadPref());
-  delete pref.listGroup;   // old setting: grid and list grouping now lives in views.js
+  const pref = Object.assign({ collapsed: {} }, loadPref());
+  // Old settings: group by, card density, width, hide done and the column filter now live with every view's
+  // settings in views.js ("pd.views"), which brings them over once.
+  for (const k of ['listGroup', 'density', 'width', 'hideDone', 'groupBy', 'colFilter']) delete pref[k];
   const savePref = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(pref)); } catch { /* blocked */ } };
+  /* The shared view settings (views.js loads later; until then the defaults apply). */
+  const vp = () => window.PaperDeskViews?.pref || { size: 'm', group: '', scope: 'desk', calScale: 'week', calOffset: 0 };
+  const density = () => ({ s: 'compact', l: 'rich' }[vp().size] || 'normal');
+  const widthOf = () => ({ s: 'narrow', l: 'wide' }[vp().size] || 'default');
+  /** What the columns stand for: the desk's columns, or a property (Group by), or time (the Calendar view). */
+  const LANE_MODES = ['tag', 'priority', 'type', 'badge', 'due'];
+  function laneMode(board) {
+    if (board.viewMode === 'calendar') return 'cal';
+    const g = vp().group;
+    return LANE_MODES.includes(g) ? g : 'column';
+  }
 
   /* ------------------------------------------------------------ colours */
   const COLHEX = { blue: '#2D55D9', orange: '#C2410C', green: '#0B7342', purple: '#7C3AED', pink: '#C0267A', yellow: '#B7791F', gray: '#6B665C', red: '#B42318' };
@@ -121,6 +137,47 @@
     return out;
   }
 
+  /* Lanes for a property (Group by on the Board): priority, type, badge or due date. Dropping a note in a lane
+     gives it that value; a note's type cannot change, so type lanes only sort. */
+  function propertyGroups(mode, notes) {
+    const B = A.BADGES || [];
+    const defs = mode === 'priority' ? [...P.PRIORITIES.map((p) => [p, P.PRIORITY_LABEL[p]]), ['', 'No priority']]
+      : mode === 'due' ? P.DUE_BUCKETS
+      : mode === 'badge' ? [...B.map((b) => [b.id, b.label]), ['', 'No badge']]
+      : [...Object.entries(TYPES).filter(([k]) => notes.some((n) => n.type === k)).map(([k, t]) => [k, t.label])];
+    const tone = { high: COLHEX.red, medium: COLHEX.orange, low: COLHEX.blue, late: COLHEX.red, today: COLHEX.green, tomorrow: COLHEX.blue };
+    const lanes = defs.map(([v, title]) => ({ key: `${mode === 'priority' ? 'pri' : mode}:${v}`, val: v, title, color: tone[v] || COLHEX.gray, notes: [], kind: mode }));
+    const by = new Map(lanes.map((l) => [l.val, l]));
+    for (const n of notes) {
+      const vals = mode === 'priority' ? [n.priority || ''] : mode === 'due' ? [P.dueBucket(n.due, n.done)] : mode === 'type' ? [n.type]
+        : (() => { const b = A.badgesOf(n).filter((x) => by.has(x)); return b.length ? b : ['']; })();
+      for (const v of vals) (by.get(v) || by.get(''))?.notes.push(n);
+    }
+    for (const l of lanes) l.notes.sort(mode === 'due' ? (a, b) => P.compareDue(a, b) || K.byRank(a, b) : K.byRank);
+    // Badges and types: only the lanes in use, so twelve empty badge lanes do not crowd the board.
+    return mode === 'badge' || mode === 'type' ? lanes.filter((l) => l.notes.length || l.val === '') : lanes;
+  }
+  /** The Calendar view's lanes: days, weeks or months (plan-core.js), with Overdue or Earlier, Later and No date. */
+  function calendarGroups(notes) {
+    const v = vp();
+    const lanes = P.calendarLanes(v.calScale, v.calOffset || 0);
+    const out = lanes.map((l) => ({ ...l, kind: 'cal', val: l.key.slice(4), color: l.today ? COLHEX.blue : l.key === 'cal:before' && l.title === 'Overdue' ? COLHEX.red : COLHEX.gray, notes: [] }));
+    const by = new Map(out.map((l) => [l.key, l]));
+    for (const n of notes) by.get(P.calendarLaneOf(n.due, lanes)).notes.push(n);
+    for (const l of out) l.notes.sort((a, b) => P.compareDue(a, b) || K.byRank(a, b));
+    // Before the range, only open notes count as overdue: done ones from the past stay out of the way.
+    const before = by.get('cal:before');
+    if (before.title === 'Overdue') before.notes = before.notes.filter((n) => !n.done);
+    // Earlier, Overdue and Later only show when they hold something (nothing can be dropped there).
+    return { groups: out.filter((l) => l.notes.length || (l.key !== 'cal:before' && l.key !== 'cal:after')), lanes };
+  }
+  let calLanesNow = null;   // the calendar's lanes as last drawn, for drops and quick add
+  /** Which notes the board shows: its desk, or for the Calendar the scope (all desks) or the cluster. */
+  function boardNotes(board) {
+    if (board.viewMode === 'calendar' && !board.isGroup && vp().scope === 'all') return S.boards.filter((b) => !b.isGroup).flatMap((b) => A.visibleNotes(b));
+    return A.visibleNotes(board);
+  }
+
   /* ------------------------------------------------------------ card previews */
   const imgSrc = (n) => A.safeUrl(NF.mediaSrc(n, 'image'), /^image\//);
   function preview(n) {
@@ -129,7 +186,7 @@
     switch (n.type) {
       case 'checklist': {
         const { done, total, pct } = NF.taskProgress(n);
-        const max = pref.density === 'rich' ? 8 : 4;
+        const max = density() === 'rich' ? 8 : 4;
         return `${total ? `<div class="kb-prog" title="${done} of ${total} done"><i style="width:${pct}%"></i></div>` : ''}
           <div class="kb-tasks">${n.tasks.slice(0, max).map((t, i) => `<label class="kb-task ${t.done ? 'done' : ''}"><input type="checkbox" data-kb-task="${i}" ${t.done ? 'checked' : ''}/><span>${esc(t.title)}</span>${t.due ? `<em class="kb-tdue">${esc(t.due.slice(5))}</em>` : ''}${t.sub?.length ? `<em class="kb-tsub">${t.sub.filter((s) => s.done).length}/${t.sub.length}</em>` : ''}</label>`).join('')}
           ${total > max ? `<div class="kb-more">+${total - max} more</div>` : ''}</div>`;
@@ -149,7 +206,7 @@
       }
       case 'chart': {
         const R = window.PDAIRender;
-        return R && m.chart ? `<div class="kb-media chart">${R.chartSvg(m.chart, { w: 280, h: pref.density === 'rich' ? 170 : 120 })}</div>` : textBody(n.body);
+        return R && m.chart ? `<div class="kb-media chart">${R.chartSvg(m.chart, { w: 280, h: density() === 'rich' ? 170 : 120 })}</div>` : textBody(n.body);
       }
       case 'voice': case 'audio': {
         const tr = NF.transcriptOf(n);
@@ -192,7 +249,7 @@
     const chips = chipsOf(n, { card: true });
     const links = A.linksFor(n.id).length;
     const nc = noteHex(n);
-    const showCol = pref.groupBy === 'tag' && K.colOf(board, n);
+    const showCol = !group?.col && !group?.inbox && board && !board.isGroup && K.colOf(board, n) && board.columns?.[n.col];
     const foot = [
       due ? `<span class="kb-chip due ${due.overdue ? 'late' : due.today ? 'today' : due.soon ? 'soon' : ''}">${icon('clock', 's12')}${esc(due.label)}</span>` : '', window.PaperDeskPlanning?.priorityChip(n) || '',
       showCol ? `<span class="kb-chip" style="--kc:${colHex(board.columns[n.col].color)}"><i class="kb-dot"></i>${esc(board.columns[n.col].title)}</span>` : '',
@@ -202,64 +259,68 @@
       links ? `<span class="kb-chip">${icon('link', 's12')}${links}</span>` : '',
       n.scribbles?.length && n.type !== 'drawing' ? `<span class="kb-chip" title="Has ink">${icon('pen', 's12')}</span>` : '',
     ].filter(Boolean).join('');
-    const body = pref.density === 'compact' ? '' : preview(n);
+    const body = density() === 'compact' ? '' : preview(n);
     const name = n.title || (n.type === 'text' ? (n.body || '').split('\n')[0] : '') || 'Untitled';
     // A card is a list item that takes focus (Enter or Space opens it), not a button: it holds its own controls (checkboxes, menu).
     return `<article class="kb-card ${isDone(n) ? 'is-done' : ''} ${S.sel === n.id ? 'sel' : ''}" data-open="${n.id}" data-card="${n.id}" tabindex="0" role="listitem" aria-label="${esc(t.label + ': ' + name + (isDone(n) ? ', done' : ''))}" aria-describedby="kb-hint"${nc ? ` style="--card:${nc}"` : ''}>
       <div class="kb-card-top"><input type="checkbox" class="kb-done" data-kb-done ${isDone(n) ? 'checked' : ''} aria-label="Done: ${esc(name)}" title="Done"/>
         <span class="kb-title ${n.title ? '' : 'empty'}">${esc(name)}</span>
         <span class="kb-type" title="${esc(t.label)}">${icon(t.icon, 's14')}</span>
-        <button type="button" class="ib sm kb-cardmenu" data-kb-cardmenu aria-label="Options for ${esc(name)}" title="Card options">${icon('more', 's14')}</button></div>
+        <button type="button" class="ib sm kb-cardmenu" data-kb-cardmenu aria-label="Options for ${esc(name)}" title="Note options">${icon('more', 's14')}</button></div>
       ${body ? `<div class="kb-body">${body}</div>` : ''}
       ${foot ? `<div class="kb-foot">${foot}</div>` : ''}
     </article>`;
   }
 
   /* ------------------------------------------------------------ the board */
-  function headHtml(board, count) {
-    const seg = (name, cur, opts) => `<div class="seg text" role="group" aria-label="${name}">${opts.map(([v, l, tip]) => `<button type="button" data-kb-${name.toLowerCase()}="${v}" aria-pressed="${cur === v}" ${tip ? `title="${tip}"` : ''}>${l}</button>`).join('')}</div>`;
+  function headHtml(board, count, mode) {
+    const cal = mode === 'cal';
+    const v = vp();
+    const scale = (k, l) => `<button type="button" data-kb-scale="${k}" aria-pressed="${v.calScale === k}">${l}</button>`;
     return `<div class="sv-head kb-head"><h1>${esc(board.title)}</h1>
-      ${seg('Group', pref.groupBy, [['column', 'Columns'], ['tag', 'Tags', 'A column per tag']])}
-      ${seg('Density', pref.density, [['compact', 'Compact'], ['normal', 'Normal'], ['rich', 'Rich', 'Large previews']])}
-      <select data-kb-width aria-label="Column width"><option value="narrow" ${pref.width === 'narrow' ? 'selected' : ''}>Width: Narrow</option><option value="default" ${pref.width === 'default' ? 'selected' : ''}>Width: Normal</option><option value="wide" ${pref.width === 'wide' ? 'selected' : ''}>Width: Wide</option></select>
-      <label class="kb-toggle"><input type="checkbox" data-kb-hide ${pref.hideDone ? 'checked' : ''}/> Hide done</label>
+      ${cal ? `<div class="kb-calnav"><button type="button" class="ib sm" data-kb-cal="-1" aria-label="Earlier" title="Earlier">${icon('chev-l', 's16')}</button><button type="button" class="btn" data-kb-cal="0">Today</button><button type="button" class="ib sm" data-kb-cal="1" aria-label="Later" title="Later">${icon('chev-r', 's16')}</button></div>
+        <div class="seg text" role="group" aria-label="Calendar scale">${scale('day', 'Days')}${scale('week', 'Weeks')}${scale('month', 'Months')}</div>` : ''}
       <span class="count">${count} ${count === 1 ? 'note' : 'notes'}</span>
-      ${window.PaperDeskAITasks ? `<button type="button" class="btn" data-kb-ai title="Make a new column of tasks from a goal">${icon('sparkle', 's16')}<span>From a goal</span></button>` : ''}
+      ${!cal && mode === 'column' && window.PaperDeskAITasks ? `<button type="button" class="btn" data-kb-ai title="Make a new column of tasks from a goal">${icon('sparkle', 's16')}<span>From a goal</span></button>` : ''}
     </div>`;
   }
   /** Collapsed: a real column uses its synced "rolled" flag (shared with its frame); the Inbox and tag groups a setting on this device. */
   const isCollapsed = (g) => (g.col ? !!g.col.rolled : !!pref.collapsed[g.key]);
   function columnHtml(g, board) {
     const collapsed = isCollapsed(g);
-    const tagMode = pref.groupBy === 'tag';
-    const count = `${g.notes.length} ${g.notes.length === 1 ? 'card' : 'cards'}`;
-    return `<section class="kb-col ${collapsed ? 'collapsed' : ''} ${g.inbox ? 'inbox' : ''}" data-col="${esc(g.key)}" style="--kc:${g.color}" role="group" aria-label="${esc(g.title)}, ${count}">
-      <header class="kb-col-head" ${!g.inbox && !tagMode ? 'data-kb-colgrip' : ''}>
-        <i class="kb-dot"></i><span class="kb-col-title" ${!g.inbox ? 'data-kb-rename' : ''} title="${g.inbox ? 'Notes that are not in a column yet' : 'Double-click to rename'}">${esc(g.title)}</span><span class="kb-count" aria-hidden="true">${g.notes.length}</span>
-        <button type="button" class="ib sm" data-kb-collapse aria-expanded="${!collapsed}" aria-label="Cards in ${esc(g.title)}" title="${collapsed ? 'Expand' : 'Collapse'}">${icon(collapsed ? 'chev-r' : 'chev-l', 's14')}</button>
-        ${!g.inbox && !(tagMode && !g.tag) ? `<button type="button" class="ib sm" data-kb-colmenu aria-label="Options for ${esc(g.title)}" title="Column options">${icon('more', 's14')}</button>` : ''}
+    const virtual = !g.col && !g.inbox;   // a tag, property or date lane, not a column of the desk
+    const canAdd = !g.inbox && !(g.kind === 'cal' && (g.key === 'cal:before' || g.key === 'cal:after')) && g.kind !== 'type';
+    const hasMenu = g.col || (g.kind === 'tag' && g.tag);
+    const count = `${g.notes.length} ${g.notes.length === 1 ? 'note' : 'notes'}`;
+    return `<section class="kb-col ${collapsed ? 'collapsed' : ''} ${g.inbox ? 'inbox' : ''} ${g.today ? 'today' : ''}" data-col="${esc(g.key)}" style="--kc:${g.color}" role="group" aria-label="${esc(g.title)}, ${count}">
+      <header class="kb-col-head" ${g.col ? 'data-kb-colgrip' : ''}>
+        <i class="kb-dot"></i><span class="kb-col-title" ${hasMenu ? 'data-kb-rename' : ''} title="${g.inbox ? 'Notes that are not in a column yet' : hasMenu ? 'Double-click to rename' : esc(g.title)}">${esc(g.title)}</span><span class="kb-count" aria-hidden="true">${g.notes.length}</span>
+        <button type="button" class="ib sm" data-kb-collapse aria-expanded="${!collapsed}" aria-label="Notes in ${esc(g.title)}" title="${collapsed ? 'Expand' : 'Collapse'}">${icon(collapsed ? 'chev-r' : 'chev-l', 's14')}</button>
+        ${hasMenu ? `<button type="button" class="ib sm" data-kb-colmenu aria-label="Options for ${esc(g.title)}" title="Column options">${icon('more', 's14')}</button>` : ''}
       </header>
-      <div class="kb-list" data-list="${esc(g.key)}" role="list" aria-label="${esc(g.title)}">${g.notes.map((n) => cardHtml(n, board, g)).join('')}${!g.notes.length ? `<div class="kb-empty" role="listitem">${g.inbox ? 'All sorted' : 'Drop cards here'}</div>` : ''}</div>
-      ${g.inbox ? '' : `<div class="kb-add">${icon('plus', 's14')}<input data-kb-add="${esc(g.key)}" placeholder="Add a card & press Enter" aria-label="Add a card to ${esc(g.title)}" enterkeyhint="done"/><button type="button" class="ib sm" data-kb-addtype aria-label="Add another kind of note" title="Add a checklist, voice memo, picture…">${icon('more', 's14')}</button></div>`}
+      <div class="kb-list" data-list="${esc(g.key)}" role="list" aria-label="${esc(g.title)}">${g.notes.map((n) => cardHtml(n, board, g)).join('')}${!g.notes.length ? `<div class="kb-empty" role="listitem">${g.inbox ? 'All sorted' : virtual && !canAdd ? 'Nothing here' : 'Drop notes here'}</div>` : ''}</div>
+      ${canAdd ? `<div class="kb-add">${icon('plus', 's14')}<input data-kb-add="${esc(g.key)}" placeholder="Add a note & press Enter" aria-label="Add a note to ${esc(g.title)}" enterkeyhint="done"/><button type="button" class="ib sm" data-kb-addtype aria-label="Add another kind of note" title="Add a checklist, voice memo, picture…">${icon('more', 's14')}</button></div>` : ''}
     </section>`;
   }
   function renderKanban() {
     const board = activeBoard();
-    if (board.isGroup) {
-      $('#structured').innerHTML = `<div class="sv"><div class="sv-head"><h1>${esc(board.title)}</h1></div><p class="muted kb-note">A Kanban board belongs to a desk. This group links notes from ${esc(board.desks.join(', '))}; open one of those desks to see its board, or use grid or list here.</p></div>`;
+    const mode = laneMode(board);
+    if (board.isGroup && mode !== 'cal') {
+      $('#structured').innerHTML = `<div class="sv"><div class="sv-head"><h1>${esc(board.title)}</h1></div><p class="muted kb-note">A board belongs to a desk. This cluster links notes from ${esc(board.desks.join(', '))}; open one of those desks to see its board, or use the grid, list or calendar here.</p></div>`;
       return;
     }
-    if (K.ensureColumns(board)) save();
-    let notes = A.visibleNotes(board);
-    if (pref.hideDone) notes = notes.filter((n) => !isDone(n));
-    const groups = pref.groupBy === 'tag' ? tagGroups(board, notes) : columnGroups(board, notes);
+    if (!board.isGroup && K.ensureColumns(board)) save();
+    const notes = boardNotes(board);
+    let groups;
+    if (mode === 'cal') { const c = calendarGroups(notes); groups = c.groups; calLanesNow = c.lanes; }
+    else groups = mode === 'tag' ? tagGroups(board, notes).map((g) => ({ ...g, kind: 'tag' })) : mode === 'column' ? columnGroups(board, notes) : propertyGroups(mode, notes);
     const scroller = $('#structured .kb-cols');
     const keep = scroller ? { left: scroller.scrollLeft, lists: Object.fromEntries($$('.kb-list', scroller).map((l) => [l.dataset.list, l.scrollTop])) } : null;
     const focus = focusSpot();
-    $('#structured').innerHTML = `<div class="sv kb" data-density="${pref.density}" data-width="${pref.width}">${headHtml(board, notes.length)}
-      <p id="kb-hint" class="sr-only">Enter opens the card. Alt with the up or down arrow moves it in its column; Alt with left or right moves it to the next column.</p>
+    $('#structured').innerHTML = `<div class="sv kb ${mode === 'cal' ? 'kb-cal' : ''}" data-density="${density()}" data-width="${widthOf()}" data-lanes="${mode}">${headHtml(board, notes.length, mode)}
+      <p id="kb-hint" class="sr-only">Enter opens the note. Alt with the up or down arrow moves it in its column; Alt with left or right moves it to the next column.</p>
       <div class="kb-cols">${groups.map((g) => columnHtml(g, board)).join('')}
-        ${pref.groupBy === 'column' ? `<button type="button" class="kb-newcol" data-kb-newcol>${icon('plus', 's16')}Add column</button>` : ''}</div></div>`;
+        ${mode === 'column' ? `<button type="button" class="kb-newcol" data-kb-newcol>${icon('plus', 's16')}Add column</button>` : ''}</div></div>`;
     if (keep) { const s = $('#structured .kb-cols'); s.scrollLeft = keep.left; for (const l of $$('.kb-list', s)) if (keep.lists[l.dataset.list] != null) l.scrollTop = keep.lists[l.dataset.list]; }
     holdTouchOn($('#structured .kb'));
     restoreFocus(focus);
@@ -279,37 +340,77 @@
     const el = dash ? $(f.val ? `[${dash}="${CSS.escape(f.val)}"]` : `[${dash}]`, root) : root;
     (el || (f.card ? root : null))?.focus({ preventScroll: false });
   }
-  A.setHooks({ renderStructured: () => (activeBoard().viewMode === 'kanban' ? renderKanban() : A.orig.renderStructured()) });
+  A.setHooks({ renderStructured: () => (['kanban', 'calendar'].includes(activeBoard().viewMode) ? renderKanban() : A.orig.renderStructured()) });
 
   /* ------------------------------------------------------------ board actions */
-  const groupOf = (key) => (key.startsWith('tag:') ? { tag: key.slice(4) } : { colId: key || null });
+  /** A lane key: a column id ('' = Inbox), or kind:value for tag, priority, type, badge, due and calendar lanes. */
+  function groupOf(key) {
+    const m = /^(tag|pri|type|badge|due|cal):([\s\S]*)$/.exec(key || '');
+    if (!m) return { kind: 'column', colId: key || null };
+    const kind = m[1] === 'pri' ? 'priority' : m[1];
+    return { kind, val: m[2], key, ...(kind === 'tag' ? { tag: m[2] } : {}) };
+  }
+  /** Gives note n the value of lane g (coming from lane `from`). Returns a short message, '' for no change, or null when it cannot move there. */
+  function applyLane(n, g, from) {
+    switch (g.kind) {
+      case 'tag': {
+        if (from?.kind === 'tag' && K.tagKey(from.tag) === K.tagKey(g.tag)) return '';
+        const t = tags(n).filter((x) => !(from?.kind === 'tag' && from.tag) || K.tagKey(x) !== K.tagKey(from.tag));
+        setTags(n, g.tag ? [...t, g.tag] : t);
+        return g.tag ? `Tagged #${g.tag}` : 'Tag removed';
+      }
+      case 'priority':
+        if ((n.priority || '') === g.val) return '';
+        if (g.val) n.priority = g.val; else delete n.priority;
+        return g.val ? `Priority ${P.PRIORITY_LABEL[g.val].toLowerCase()}` : 'Priority removed';
+      case 'badge': {
+        if (from?.kind === 'badge' && from.val === g.val) return '';
+        if (from?.kind === 'badge' && from.val) A.setBadge(n, from.val, false);
+        if (g.val) A.setBadge(n, g.val, true);
+        return g.val ? `Badge ${A.B?.[g.val]?.label || g.val}` : 'Badge removed';
+      }
+      case 'type': return from?.kind === 'type' && from.val === g.val ? '' : null;
+      case 'due': case 'cal': {
+        const next = g.kind === 'due' ? P.dueForBucket(g.val, n.due) : P.dueForLane(g.key, n.due, calLanesNow || []);
+        if (next === null) return null;
+        if ((n.due || '') === next) return '';
+        if (next) n.due = next; else { delete n.due; delete n.dueTime; }
+        return next ? `Due ${P.parseIso(next).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}` : 'Due date removed';
+      }
+      default: return '';
+    }
+  }
+  const NO_MOVE = { type: 'A note keeps its type', due: 'Pick a day, not Overdue', cal: 'Pick a day: drop it on a date or on No date' };
   function noteFromEl(el) { const c = el.closest('[data-card]'); return c ? findNote(c.dataset.card) : null; }
 
   function addFromInput(input) {
     const raw = input.value.trim(); if (!raw) return;
-    const board = activeBoard(); const g = groupOf(input.dataset.kbAdd);
+    const board = laneBoard(); const g = groupOf(input.dataset.kbAdd);
     pushUndo();
     const o = parseQuick(raw);
-    if (g.tag) o.tags = K.parseTags([...(o.tags || []), g.tag]);
     if (!o.tags) delete o.tags;
-    createCard(board, g.colId || null, o);
+    const n = createCard(board, g.colId || null, o);
+    if (g.kind !== 'column') applyLane(n, g, null);
     input.value = '';
     renderAll({ preview: false });
   }
+  /** The desk a note added on the board goes to (a cluster's notes live on desks: the first note's). */
+  const laneBoard = () => (activeBoard().isGroup ? homeBoard() : activeBoard());
   function addTypeMenu(btn, key) {
-    const board = activeBoard(); const g = groupOf(key);
-    const kinds = [['checklist', 'Checklist'], ['text', 'Text note'], ['alarm', 'Reminder'], ['calendar', 'Event'], ['hyperlink', 'Link'], ['voice', 'Voice memo'], ['drawing', 'Drawing'], ['file', 'Picture or file…']];
-    showMenu(btn, [{ lbl: 'Add to this column' }, ...kinds.map(([k, l]) => ({ label: l, icon: k === 'file' ? 'clip' : TYPES[k]?.icon || 'plus', action: () => {
+    const board = laneBoard(); const g = groupOf(key);
+    // The same names as the Add menu (freeboard-menus.js), in the same order.
+    const kinds = [['text', 'Note'], ['checklist', 'Checklist'], ['voice', 'Voice memo'], ['drawing', 'Drawing'], ['alarm', 'Reminder'], ['calendar', 'Event'], ['file', 'Picture or file…'], ['hyperlink', 'Link']];
+    showMenu(btn, [{ lbl: g.kind === 'column' ? 'Add to this column' : 'Add here' }, ...kinds.map(([k, l]) => ({ label: l, icon: k === 'file' ? 'clip' : TYPES[k]?.icon || 'plus', action: () => {
       if (k === 'file') { pickInto(board, g); return; }
       pushUndo();
-      const base = { type: k, tags: g.tag ? [g.tag] : undefined };
+      const base = { type: k };
       if (k === 'checklist') Object.assign(base, { title: 'Checklist', h: 200 });
       const today = P.todayIso();
       if (k === 'alarm') Object.assign(base, { title: 'Reminder', meta: { time24: '09:00', dateIso: today, alarmTime: `${today} 09:00` } });
       if (k === 'calendar') Object.assign(base, { title: 'Event', meta: { date: today } });
       if (k === 'drawing') Object.assign(base, { title: 'Drawing', w: 280, h: 200 });
-      if (!base.tags) delete base.tags;
-      const n = createCard(board, g.colId, base);
+      const n = createCard(board, g.colId || null, base);
+      if (g.kind !== 'column') applyLane(n, g, null);
       renderAll({ preview: false });
       if (k === 'voice' && FX.toggleVoiceRecording) FX.toggleVoiceRecording(n);
       else A.openPreview(n.id);
@@ -326,7 +427,7 @@
       let pending = [], timer = 0, left = files.length;
       const place = () => {
         timer = 0; if (!pending.length) return;
-        for (const n of pending) { setColumn(n, g.colId, null, { board }); if (g.tag) n.tags = K.parseTags([...tags(n), g.tag]); }
+        for (const n of pending) { setColumn(n, g.colId || null, null, { board }); if (g.kind !== 'column') applyLane(n, g, null); }
         pending = [];
         renderAll({ preview: false });
       };
@@ -392,7 +493,7 @@
   async function deleteColumnAsk(board, id, { after } = {}) {
     const c = board.columns[id]; if (!c) return;
     const n = K.cardsIn(board, id).length;
-    if (n && !(await confirmDialog('Delete column?', `“${c.title}” has ${n} ${n === 1 ? 'card' : 'cards'}. They move to the Inbox; nothing is deleted.`, 'Delete column', true))) return;
+    if (n && !(await confirmDialog('Delete column?', `“${c.title}” has ${n} ${n === 1 ? 'note' : 'notes'}. They move to the Inbox; nothing is deleted.`, 'Delete column', true))) return;
     pushUndo();
     const moved = K.deleteColumn(board, id);
     for (const m of moved) for (const f of listeners.columnChanged) f(m, board, id);
@@ -402,12 +503,12 @@
   /** The column's cards that show right now (search, filters and "hide done" apply), for actions on "all" of them. */
   function shownCards(board, id) {
     let notes = A.visibleNotes(board);
-    if (board.viewMode === 'kanban' && pref.hideDone) notes = notes.filter((n) => !isDone(n));
     return K.cardsIn(board, id, notes);
   }
 
   function columnMenu(btn, key) {
     const board = activeBoard();
+    if (!board.columns?.[key] && !key.startsWith('tag:')) return;
     if (key.startsWith('tag:')) {
       const tag = key.slice(4);
       showMenu(btn, [{ lbl: '#' + tag },
@@ -421,15 +522,16 @@
     showMenu(btn, [
       { lbl: c.title },
       { label: 'Rename…', icon: 'type', action: () => renameCol(board, key) },
-      ...colorItems(board, key),
+      { label: 'Colour', icon: 'palette', sub: [{ head: 'Colour', icon: 'palette' }, ...colorItems(board, key)] },
       { sep: true },
       ...orderItems(board, key),
+      { label: c.rolled ? 'Expand' : 'Collapse', icon: 'collapse', action: () => toggleCollapsed(key) },
       { label: 'Add column after', icon: 'plus', action: () => newColumn(key) },
       { sep: true },
       { label: 'Sort by due date', icon: 'clock', disabled: cards.length < 2, action: () => { pushUndo(); const s = [...cards].sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (a.dueTime || '').localeCompare(b.dueTime || '')); const r = K.spreadRanks(s.length); s.forEach((n, j) => { n.rank = r[j]; }); renderAll({ preview: false }); } },
       // Only the cards you can see: a search or filter may hide some.
       { label: shown.length && shown.length < cards.filter((n) => !n.done).length ? `Mark ${shown.length} shown done` : 'Mark all done', icon: 'check', disabled: !shown.length, action: () => { pushUndo(); for (const n of shown) { n.done = true; syncDone(n, board); } renderAll({ preview: false }); } },
-      ...(window.PaperDeskAITasks ? [{ label: 'Suggest more cards (AI)…', icon: 'sparkle', action: () => window.PaperDeskAITasks.moreCards(board, key) }] : []),
+      ...(window.PaperDeskAITasks ? [{ label: 'Suggest more notes (AI)…', icon: 'sparkle', action: () => window.PaperDeskAITasks.moreCards(board, key) }] : []),
       { sep: true },
       { label: 'Delete column…', icon: 'trash', action: () => deleteColumnAsk(board, key) },
     ]);
@@ -445,7 +547,7 @@
   // Capture phase: these controls sit inside cards that open Quick Look, so they stop the click first.
   let swallowClick = false;
   st.addEventListener('click', (e) => {
-    if (!e.target.closest('.kb')) return;
+    if (!e.target.closest('.kb, .kb-grid')) return;
     if (swallowClick) { swallowClick = false; e.stopPropagation(); e.preventDefault(); return; }
     const t = e.target;
     const stop = () => { e.stopPropagation(); };
@@ -461,13 +563,15 @@
     if (t.closest('[data-kb-addtype]')) { stop(); addTypeMenu(t.closest('[data-kb-addtype]'), key); return; }
     if (t.closest('[data-kb-newcol]')) { stop(); newColumn(null); return; }
     if (t.closest('[data-kb-ai]')) { stop(); window.PaperDeskAITasks?.fromGoal(activeBoard()); return; }
-    const opt = t.closest('[data-kb-group],[data-kb-density]');
-    if (opt) { stop(); if (opt.dataset.kbGroup) pref.groupBy = opt.dataset.kbGroup; if (opt.dataset.kbDensity) pref.density = opt.dataset.kbDensity; savePref(); renderKanban(); return; }
+    const nav = t.closest('[data-kb-cal]');
+    if (nav) { stop(); const d = +nav.dataset.kbCal; vp().calOffset = d ? (vp().calOffset || 0) + d : 0; renderKanban(); return; }
+    const sc = t.closest('[data-kb-scale]');
+    if (sc) { stop(); vp().calOffset = 0; window.PaperDeskViews?.set('calScale', sc.dataset.kbScale); return; }
     if (t.closest('.kb-add, .kb-head, .kb-col-head')) { stop(); return; }
     if (n) S.sel = n.id;
   }, true);
   function toggleCollapsed(key) {
-    const board = activeBoard(); const c = pref.groupBy === 'column' ? board.columns?.[key] : null;
+    const board = activeBoard(); const c = laneMode(board) === 'column' ? board.columns?.[key] : null;
     if (c) { pushUndo(); if (c.rolled) delete c.rolled; else c.rolled = true; renderAll({ preview: false }); return; }   // synced, like its frame
     if (pref.collapsed[key]) delete pref.collapsed[key]; else pref.collapsed[key] = true;
     savePref(); renderKanban();
@@ -478,10 +582,6 @@
     btn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: Math.round(r.left), clientY: Math.round(r.bottom + 4) }));
   }
   st.addEventListener('dblclick', (e) => { const r = e.target.closest('.kb [data-kb-rename]'); if (r) renameColumn(r.closest('.kb-col').dataset.col); }, true);
-  st.addEventListener('change', (e) => {
-    if (e.target.matches('[data-kb-width]')) { pref.width = e.target.value; savePref(); renderKanban(); }
-    else if (e.target.matches('[data-kb-hide]')) { pref.hideDone = e.target.checked; savePref(); renderKanban(); }
-  });
   st.addEventListener('keydown', (e) => {
     if (e.target.matches?.('[data-kb-add]')) {
       if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); addFromInput(e.target); }
@@ -491,6 +591,10 @@
     const card = e.target.closest?.('.kb-card'); if (!card || e.target.matches('input:not([type="checkbox"]), textarea, select')) return;
     const id = card.dataset.card;
     const key = e.key;
+    if (card.closest('.kb-grid')) {   // grid cards open; they are not in columns
+      if (e.target === card && (key === 'Enter' || key === ' ')) { e.preventDefault(); e.stopPropagation(); S.sel = id; A.openPreview(id); }
+      return;
+    }
     if (e.altKey && !e.ctrlKey && !e.metaKey && (key === 'ArrowUp' || key === 'ArrowDown')) { e.preventDefault(); e.stopPropagation(); moveInList(card, key === 'ArrowDown' ? 1 : -1); return; }
     if ((e.altKey && !e.ctrlKey && !e.metaKey && (key === 'ArrowLeft' || key === 'ArrowRight')) || (!e.altKey && (key === '[' || key === ']'))) {
       e.preventDefault(); e.stopPropagation(); nudge([id], key === ']' || key === 'ArrowRight' ? 1 : -1); return;
@@ -515,8 +619,9 @@
   /** Puts note n before beforeId within the shown group `key` (shownIds: that group's cards as shown, without n). */
   function reorder(board, n, key, beforeId, shownIds) {
     const g = groupOf(key);
-    if (!('tag' in g)) { setColumn(n, g.colId, beforeId, { board }); return; }
-    // Tag view: the order is the cards' rank (the same rank that orders each column). Take a rank between the
+    if (g.kind === 'column') { setColumn(n, g.colId, beforeId, { board }); return; }
+    if (g.kind === 'cal' || g.kind === 'due') return;   // dated lanes are in date order
+    // Lanes for a tag or property: the order is the cards' rank (the same rank that orders each column). Take a rank between the
     // shown neighbours; where none fits (equal ranks from different columns), keep to the note's own column.
     const shown = shownIds.map((x) => findNote(x)).filter(Boolean);
     const at = beforeId ? shown.findIndex((m) => m.id === beforeId) : shown.length;
@@ -539,7 +644,7 @@
   function holdTouch(e) { if (drag?.started) e.preventDefault(); }
   function holdTouchOn(root) { if (root) for (const el of $$('.kb-card, [data-kb-colgrip]', root)) el.addEventListener('touchmove', holdTouch, { passive: false }); }
   st.addEventListener('pointerdown', (e) => {
-    if (!e.target.closest('.kb') || e.button !== 0) return;
+    if (!e.target.closest('.kb') || e.target.closest('.kb-grid') || e.button !== 0) return;
     // A second finger (a pinch) never starts another drag: it cancels a drag that has not begun yet.
     if (drag) { if (!drag.started) cancel(); return; }
     if (e.target.closest('input, button, select, textarea, label, a, video, audio')) return;
@@ -630,15 +735,13 @@
       if (!n || !col) { renderKanban(); return; }
       const to = col.dataset.col; const next = d.el.nextElementSibling?.closest?.('.kb-card');
       const shownIds = $$('.kb-card', d.el.parentElement).map((c) => c.dataset.card).filter((x) => x !== n.id);
-      if (pref.groupBy === 'tag') {
-        const from = groupOf(d.from).tag, dest = groupOf(to).tag;
-        if (K.tagKey(from) !== K.tagKey(dest)) {
-          const t = tags(n).filter((x) => !from || K.tagKey(x) !== K.tagKey(from));
-          setTags(n, dest ? [...t, dest] : t);
-          toast(dest ? `Tagged #${dest}` : 'Tag removed', true);
-        }
+      const gTo = groupOf(to), gFrom = groupOf(d.from);
+      if (gTo.kind !== 'column') {
+        const msg = to === d.from ? '' : applyLane(n, gTo, gFrom);
+        if (msg === null) { A.S.undo.pop(); toast(NO_MOVE[gTo.kind] || 'It cannot go there'); renderKanban(); return; }
+        if (msg) toast(msg, true);
       } else if (to !== d.from) { const c = board.columns?.[to]; toast(`Moved to ${c ? c.title : 'Inbox'}`, true); }
-      reorder(board, n, to, next?.dataset.card || null, shownIds);
+      reorder(n.id && ownerBoard(n.id) || board, n, to, next?.dataset.card || null, shownIds);
     } else {
       const next = d.el.nextElementSibling?.closest?.('.kb-col');
       K.moveColumn(board, d.id, next?.dataset.col || null);
@@ -710,16 +813,8 @@
     renderAll(preview ? undefined : { preview: false });
   }
 
-  /** Items for the note's right-click menu (freeboard_features.js adds them). */
-  function noteMenuItems(n) {
-    const board = ownerBoard(n.id); if (!board) return [];
-    return [
-      { label: 'Column', icon: 'kanban', sub: [{ head: 'Move to column', icon: 'kanban' }, ...columnItems(n, board)] },
-      { label: n.done ? 'Mark Not Done' : 'Mark Done', icon: 'check', checked: !!n.done, action: () => { pushUndo(); if (n.done) delete n.done; else n.done = true; syncDone(n); renderAll({ preview: false }); } },
-      { label: n.due ? `Due ${dueInfo(n).label}…` : 'Due Date…', icon: 'clock', action: () => dueDialog(n) },
-      { label: tags(n).length ? `Tags: ${tags(n).map((t) => '#' + t).join(' ')}…` : 'Tags…', icon: 'tag', action: () => tagsDialog(n) }, ...(window.PaperDeskPlanning ? window.PaperDeskPlanning.menuItems(n) : []),
-    ];
-  }
+  /** Done or not done, keeping the Done column in step (the note menu). */
+  function toggleDone(n) { pushUndo(); if (n.done) delete n.done; else n.done = true; syncDone(n); renderAll({ preview: false }); }
 
   /* ------------------------------------------------------------ Quick Look: a Task section */
   const baseInfo = A.orig.viewerInfo;
@@ -745,8 +840,8 @@
   hookInfo();
   document.addEventListener('change', (e) => {
     const f = e.target.dataset?.kbp; if (!f) return;
-    const root = e.target.closest('#ql, #maxview'); if (!root) return;
-    const n = findNote(S.previewId || S.maxId); if (!n) return;
+    const root = e.target.closest('#ql, #maxview, #xview'); if (!root) return;
+    const n = A.viewerNote(root); if (!n) return;
     const board = ownerBoard(n.id);
     pushUndo();
     if (f === 'col') { if (e.target.value === '__new') { K.ensureColumns(board); setColumn(n, K.columnsOf(board)[0].id, null, { board }); } else setColumn(n, e.target.value || null, null, { board }); }
@@ -785,12 +880,6 @@
   }, true);
 
   /* ------------------------------------------------------------ grid and list: group by column / tag, column filter */
-  ext.structuredHead.push((board) => {
-    // Column ids belong to one desk, so the filter is not offered while the view spans all desks.
-    if (board.isGroup || board.viewMode === 'kanban' || window.PaperDeskViews?.scope?.() === 'all') return '';
-    const cols = K.columnsOf(board);
-    return `      ${cols.length ? `<select data-kb-colfilter aria-label="Column"><option value="">Column: Any</option><option value="__inbox" ${pref.colFilter === '__inbox' ? 'selected' : ''}>Column: Inbox</option>${cols.map((c) => `<option value="${esc(c.id)}" ${pref.colFilter === c.id ? 'selected' : ''}>Column: ${esc(c.title)}</option>`).join('')}</select>` : ''}`;
-  });
   ext.groupNotes = (board, notes) => {
     const gv = window.PaperDeskViews ? window.PaperDeskViews.group() : '';
     if (board.isGroup || (gv !== 'column' && gv !== 'tag') || (window.PaperDeskViews && window.PaperDeskViews.scope() === 'all')) return null;
@@ -798,31 +887,20 @@
     K.ensureColumns(board);
     return columnGroups(board, notes);
   };
-  // Only the list-style views show this filter, so only they apply it: the canvas and Kanban always show every column.
-  // Column ids belong to one desk; a filter picked on another desk is ignored here.
-  ext.filters.push((n, board) => {
-    if (window.PaperDeskViews?.scope?.() === 'all') return true;
-    if (!pref.colFilter || board.isGroup || board.viewMode === 'kanban' || board.viewMode === 'freeform') return true;
-    if (pref.colFilter !== '__inbox' && !board.columns?.[pref.colFilter]) return true;
-    const c = K.colOf(board, n);
-    return pref.colFilter === '__inbox' ? !c : c === pref.colFilter;
-  });
   ext.searchText.push((n) => [...tags(n).map((t) => '#' + t), n.due || ''].join(' '));
-  st.addEventListener('change', (e) => {
-    if (e.target.matches('[data-kb-colfilter]')) { pref.colFilter = e.target.value; savePref(); renderAll({ preview: false }); }
-  });
 
-  /* ------------------------------------------------------------ keyboard: K board, [ ] step column */
+  /* ------------------------------------------------------------ keyboard: K board (and back), [ ] step column */
+  let lastView = 'canvas';
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || typing() || $$('dialog').some((d) => d.open) || $('#menu').classList.contains('show') || S.previewId || S.maxId) return;
-    if (e.key === 'k' || e.key === 'K') { e.preventDefault(); A.setViewGroup(activeBoard().viewMode === 'kanban' ? 'canvas' : 'kanban'); return; }
+    if (A.keyOf(e) === 'k') { e.preventDefault(); const cur = A.viewGroup(activeBoard().viewMode); if (cur !== 'kanban') lastView = cur; A.setViewGroup(cur === 'kanban' ? lastView : 'kanban'); return; }
     if ((e.key === '[' || e.key === ']') && (S.sel || S.multi.size)) { e.preventDefault(); nudge(S.multi.size ? [...S.multi] : [S.sel], e.key === ']' ? 1 : -1); }
   });
 
   // Used by: savedviews (pref, savePref), views (setColumn), app (syncDone), ai-tasks and tasks (createCard, deskOf, dialogs),
   // focus and freeboard (noteMenuItems), fences (setColumn, colHex, onColumnChanged, the shared column menu items).
   window.PaperDeskColumns = {
-    pref, savePref, setColumn, syncDone, createCard, deskOf, noteMenuItems, dueDialog, tagsDialog, colHex,
+    pref, savePref, setColumn, syncDone, createCard, deskOf, toggleDone, columnItems, dueDialog, tagsDialog, colHex, cardHtml, laneMode, columnMenu, COLHEX,
     onColumnChanged: (f) => listeners.columnChanged.push(f),
     renameColumn: renameCol, colorItems, orderItems, deleteColumnAsk, shownCards,
   };

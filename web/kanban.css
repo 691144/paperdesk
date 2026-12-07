@@ -176,7 +176,7 @@ button.col-chip:hover { background: color-mix(in srgb, var(--kc) 10%, var(--surf
 .fence:hover .fence-handle, .fence-handle:active { opacity: 1; }
 .fence-handle.tl { left: -11px; top: -11px; cursor: nwse-resize; } .fence-handle.br { right: -11px; bottom: -11px; cursor: nwse-resize; }
 .fence-handle.tr { right: -11px; top: -11px; cursor: nesw-resize; } .fence-handle.bl { left: -11px; bottom: -11px; cursor: nesw-resize; }
-#fence-btn.active { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+/* (the Frames button moved into the View menu) */
 /* With frames on, the column chip is only needed when a note is hovered or selected. */
 body.fences-on .col-chip[data-colchip]:not(.none) { opacity: 0; transition: opacity .15s; }
 body.fences-on .note:hover .col-chip[data-colchip], body.fences-on .note.selected .col-chip[data-colchip], body.fences-on .note:focus-within .col-chip[data-colchip] { opacity: 1; }
@@ -218,3 +218,10 @@ body.fences-on .note:hover .col-chip[data-colchip], body.fences-on .note.selecte
 @media (hover: none) { .pd-cl-grip { opacity: .5; } .pd-cl-row .pd-task-more { display: inline-grid; } .vsub [data-vsub-del] { opacity: .6; } }
 /* the item menu button shows while the row has keyboard focus, not only on hover */
 .pd-cl-row:focus-within .pd-task-more { display: inline-grid; }
+
+/* ---------------------------------------------------------------- calendar (the board with time columns) */
+.kb-calnav { display: inline-flex; align-items: center; gap: 4px; }
+.kb-calnav .btn { height: 32px; }
+.kb-col.today { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.kb-col.today .kb-col-title { color: var(--accent); }
+.kb[data-lanes="type"] .kb-col-head, .kb-cal .kb-col-head { cursor: default; }

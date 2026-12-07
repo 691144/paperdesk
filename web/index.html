@@ -110,6 +110,8 @@
       <symbol id="i-chev-r" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
       <symbol id="i-expand" viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></symbol>
       <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></symbol>
+      <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 5h16l-6 7.5V19l-4 1.5v-8z"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
       <symbol id="i-desk" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/></symbol>
     </defs>
   </svg>
@@ -126,34 +128,36 @@
         <svg class="i s16" aria-hidden="true" style="color:var(--ink-3)"><use href="#i-chevron"/></svg>
       </button>
       <div class="vdiv"></div>
-      <nav class="tabs" id="tabs" aria-label="Desks and group canvases"></nav>
+      <nav class="tabs" id="tabs" aria-label="Desks and clusters"></nav>
       <label class="search" id="search-box">
         <svg class="i s16" aria-hidden="true"><use href="#i-search"/></svg>
         <input id="search" type="search" placeholder="Search notes, tasks, badges" aria-label="Search notes, tasks and badges" autocomplete="off" />
         <kbd id="search-kbd">Ctrl K</kbd>
       </label>
-      <div class="seg" role="group" aria-label="View">
-        <button data-view="canvas" aria-label="Canvas view" title="Canvas view"><svg class="i s16"><use href="#i-canvas"/></svg></button>
-        <button data-view="grid" aria-label="Grid view" title="Grid view"><svg class="i s16"><use href="#i-grid"/></svg></button>
-        <button data-view="list" aria-label="List view" title="List view"><svg class="i s16"><use href="#i-list"/></svg></button>
-        <button data-view="kanban" aria-label="Kanban board (K)" title="Kanban board (K)"><svg class="i s16"><use href="#i-kanban"/></svg></button>
+      <div class="seg" id="view-seg" role="group" aria-label="View">
+        <button data-view="canvas" aria-label="Canvas (1)" title="Canvas (1)"><svg class="i s16"><use href="#i-canvas"/></svg></button>
+        <button data-view="kanban" aria-label="Board (2)" title="Board (2)"><svg class="i s16"><use href="#i-kanban"/></svg></button>
+        <button data-view="calendar" aria-label="Calendar (3)" title="Calendar (3)"><svg class="i s16"><use href="#i-calendar"/></svg></button>
+        <button data-view="grid" aria-label="Grid (4)" title="Grid (4)"><svg class="i s16"><use href="#i-grid"/></svg></button>
+        <button data-view="list" aria-label="List (5)" title="List (5)"><svg class="i s16"><use href="#i-list"/></svg></button>
       </div>
-      <button class="btn" id="tidy-btn" title="Arrange notes in a tidy grid (reversible)"><svg class="i s16"><use href="#i-tidy"/></svg><span class="tidy-label">Tidy up</span></button>
-      <button class="btn" id="fence-btn" title="Frames: a frame behind the notes of each column (G)" aria-haspopup="menu"><svg class="i s16"><use href="#i-fence"/></svg><span class="fence-label">Frames</span></button>
+      <button class="btn" id="filter-btn" aria-haspopup="menu" title="Filter: type, badge, column, priority, due date, done"><svg class="i s16"><use href="#i-filter"/></svg><span>Filter</span><span class="fcount" id="filter-count" hidden></span></button>
+      <button class="btn" id="view-btn" aria-haspopup="menu" title="View: group by, sort, card size, layout, saved views"><svg class="i s16"><use href="#i-sliders"/></svg><span>View</span></button>
       <div class="vdiv"></div>
       <button class="sync" id="sync-btn" aria-label="Sync and backup"><svg class="i s16"><use href="#i-cloud"/></svg><span id="sync-label">Synced</span></button>
-      <button class="ib" id="theme-btn" aria-label="Switch to dark slate"><svg class="i"><use href="#i-moon"/></svg></button>
       <button class="ib ph phone-only" id="view-toggle-phone" aria-label="Switch to list view"><svg class="i s20"><use href="#i-list"/></svg></button>
-      <button class="ib ph phone-only" id="more-phone" aria-label="More" aria-haspopup="menu"><svg class="i s20"><use href="#i-more"/></svg></button>
+      <button class="ib ph" id="more-phone" aria-label="More" title="More: style, theme, file, sync, install" aria-haspopup="menu"><svg class="i s20"><use href="#i-more"/></svg></button>
     </header>
 
     <div class="group-bar" id="group-bar">
       <svg class="i" id="group-icon" aria-hidden="true"><use href="#i-layers"/></svg>
-      <strong>Group canvas</strong>
+      <strong>Cluster</strong>
       <span class="msg" id="group-msg"></span>
       <button class="btn ghost" id="group-rename" style="color:var(--ink)">Rename</button>
-      <button class="btn danger-ghost" id="group-ungroup">Ungroup</button>
+      <button class="btn danger-ghost" id="group-ungroup">Remove cluster</button>
     </div>
+
+    <div class="filter-chips" id="filter-chips" role="region" aria-label="Active filters" hidden></div>
 
     <main id="workspace">
       <div id="viewport" role="application" aria-roledescription="desk" aria-label="Desk paper. Double-click to write. Tab moves between notes, arrow keys move the selected note, Enter opens it.">
@@ -168,15 +172,16 @@
       </div>
 
       <section id="structured" aria-label="Notes"></section>
+      <section id="xview" class="xview" tabindex="-1" aria-label="Note" hidden></section>
 
       <div class="overlay float" id="note-bar" role="toolbar" aria-label="Note actions">
         <button class="ib sm" data-act="preview" aria-label="Quick Look (Space)" title="Quick Look (Space)"><svg class="i s16"><use href="#i-eye"/></svg></button>
-        <button class="ib sm" data-act="maximize" aria-label="Expand to canvas (F)" title="Expand to canvas (F)"><svg class="i s16"><use href="#i-expand"/></svg></button>
-        <button class="ib sm" data-act="open" aria-label="Open in app" title="Open in app"><svg class="i s16"><use href="#i-external"/></svg></button>
-        <button class="ib sm" data-act="link" aria-label="Link to another note" title="Link to another note"><svg class="i s16"><use href="#i-link"/></svg></button>
+        <button class="ib sm" data-act="maximize" aria-label="Expand (F)" title="Expand (F)"><svg class="i s16"><use href="#i-expand"/></svg></button>
+        <button class="ib sm" data-act="open" aria-label="Open" title="Open"><svg class="i s16"><use href="#i-external"/></svg></button>
+        <button class="ib sm" data-act="link" aria-label="Link to…" title="Link to…"><svg class="i s16"><use href="#i-link"/></svg></button>
         <button class="ib sm" data-act="badges" aria-label="Badges" title="Badges" aria-haspopup="menu"><svg class="i s16"><use href="#i-tag"/></svg></button>
-        <button class="ib sm" data-act="move" aria-label="Move to another desk" title="Move to another desk" aria-haspopup="menu"><svg class="i s16"><use href="#i-move"/></svg></button>
-        <button class="ib sm" data-act="look" aria-label="Colour and style" title="Colour and style"><svg class="i s16"><use href="#i-palette"/></svg></button>
+        <button class="ib sm" data-act="move" aria-label="Move to desk" title="Move to desk" aria-haspopup="menu"><svg class="i s16"><use href="#i-move"/></svg></button>
+        <button class="ib sm" data-act="look" aria-label="Style" title="Style"><svg class="i s16"><use href="#i-palette"/></svg></button>
         <button class="ib sm" data-act="ai" aria-label="AI actions" title="AI actions (on this device)" aria-haspopup="menu"><svg class="i s16"><use href="#i-sparkle"/></svg></button>
         <button class="ib sm" data-act="send" aria-label="Send to another app (S)" title="Send to another app (S)"><svg class="i s16"><use href="#i-send"/></svg></button>
         <div class="vdiv" style="height:20px"></div>
@@ -288,7 +293,7 @@
   <link rel="stylesheet" href="notelinks.css" />
   <link rel="stylesheet" href="planning.css" />
   <link rel="stylesheet" href="views.css" />
-  <link rel="stylesheet" href="agenda.css" />
+  <link rel="stylesheet" href="explorer.css" />
   <link rel="stylesheet" href="capture.css" />
   <link rel="stylesheet" href="kanban-phone.css" />
   <link rel="stylesheet" href="focus.css" />

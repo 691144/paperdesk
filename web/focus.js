@@ -138,12 +138,7 @@
     else if (!S.sel && !S.multi?.size) { e.preventDefault(); newDocument(); }
   });
 
-  // Menu entries: the note's right-click menu and its sparkle (AI) menu.
-  const MI = window.PaperDeskColumns;
-  if (MI?.noteMenuItems) {
-    const base = MI.noteMenuItems;
-    MI.noteMenuItems = (n) => [...base(n), ...(n.type === 'text' ? [{ label: 'Focus mode', icon: 'expand', action: () => open(n) }] : [])];
-  }
+  // The note menu (freeboard-menus.js) offers Focus mode for text notes; the sparkle (AI) menu does too.
   window.PaperDeskAI?.addNoteItems((n) => (n.type === 'text' ? [{ label: 'Write in Focus mode', icon: 'expand', action: () => open(n) }] : []));
 
   window.PaperDeskFocus = { open, close, newDocument, words };
