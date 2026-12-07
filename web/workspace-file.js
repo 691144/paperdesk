@@ -20,7 +20,7 @@
     applyTransform, positionNoteBar, drawOverview, renderRail, renderViewers,
     toWorld, zoomStep, resetZoom, fitTo, reveal,
     select, startEdit, commitEdit, switchTo, setTool, setViewGroup,
-    openPreview, maximize, toggleTidy,
+    openPreview, maximize,
     toast, openDialog, promptText, confirmDialog,
     linkDialog, editLinkDialog, newDesk, orig
   } = App;

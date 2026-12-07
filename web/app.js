@@ -2262,7 +2262,6 @@ function restoreTidy() {
   renderAll();
   toast('Notes put back', true);
 }
-const toggleTidy = () => (activeBoard().tidy ? restoreTidy() : arrangeGrid());
 
 $('#tabs').addEventListener('click', (e) => {
   if (e.target.closest('#new-desk')) { newDesk(); return; }
@@ -2554,7 +2553,7 @@ window.PaperDeskApp = {
   applyTransform, positionNoteBar, drawOverview, renderRail, renderStructured, renderViewers,
   toWorld, zoomAt, animateView, fitTo, reveal, zoomStep, resetZoom,
   select, setSelection, selectedIds, deleteNotes, commitEdit, startEdit, switchTo, setTool, setViewGroup, viewGroup, viewerNote, patchViewer,
-  openPreview, closePreview, stepPreview, maximize, restoreMax, toggleTidy, arrangeGrid, restoreTidy, syncDialog: () => syncDialog(), redrawSoon: () => redrawSoon(),
+  openPreview, closePreview, stepPreview, maximize, restoreMax, arrangeGrid, restoreTidy, syncDialog: () => syncDialog(), redrawSoon: () => redrawSoon(),
   viewerStageNow: () => viewerStage, getInstall: () => installPrompt, renderStructuredNow: () => renderStructured,
   toast, showMenu, closeMenu, menuOpen, openDialog, promptText, confirmDialog, closeDesk, duplicateDesk, normalizeBoards,
   linkDialog, editLinkDialog, newDesk, deskMenu, deskSheet, faviconOf, safeUrl, fileDataUrl, inlineFiles, isFileUrl: (u) => urlId.has(u), fileSlug, hasBadge, badgesOf, chipsOf, plainTags, setBadge, BADGE_TAGS, TAG_BADGES,

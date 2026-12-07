@@ -92,7 +92,7 @@
     if (val === 'today') ok = (d) => d === t;
     else if (val === 'tomorrow') { const tm = P.addDays(t, 1); ok = (d) => d === tm; }
     else if (val === 'overdue') ok = (d) => d < t;
-    else if (val === 'week') { const end = P.addDays(t, 7); ok = (d) => d >= t && d <= end; }   // the Agenda's today, tomorrow and next six days
+    else if (val === 'week') { const end = P.addDays(t, 7); ok = (d) => d >= t && d <= end; }   // the Filter's "This week": today and the next seven days
     else {
       const rel = /^([<>])(\d+)d$/.exec(val);
       if (rel) {

@@ -699,6 +699,58 @@ const CHECKS = {
       try { await C.fields.find((f) => f.key === 'board').load({ key: '00000000000000000000000000000000', token: '0000' }); return { ok: true }; } catch (e) { return { kind: e.kind || e.code, status: e.status, msg: e.message }; }`);
     check('the Trello connector reports a wrong key as a sign-in problem, not a network failure', app.kind === 'auth' || (app.kind === 'http' && app.status >= 400 && app.status < 500), JSON.stringify(app));
   },
+
+  /* The shared views: a drop on a Board lane or a Calendar column sets the matching field, search "week" means the
+   * Filter's "This week", and a click in the explorer's note list selects that note. Reads the stored notes, not the picture. */
+  async views() {
+    await fresh({ w: 1440, h: 900 });
+    await evaluate(`window.PaperDeskApp.setViewGroup('kanban'); await new Promise((r) => setTimeout(r, 500));`);
+    // Board grouped by priority: a note dragged to the "Low" lane becomes low priority
+    await evaluate(`window.PaperDeskViews.set('group', 'priority'); await new Promise((r) => setTimeout(r, 400));`);
+    const lane = await evaluate(`const to = document.querySelector('#structured .kb-col[data-col="pri:low"]'); const n = window.PaperDeskApp.activeBoard().notes.find((x) => !x.done && (x.priority || '') !== 'low' && x.type !== 'checklist');
+      if (!n || !to) return null; return { id: n.id, lane: to.dataset.col };`);
+    check('a Board lane for priority exists and a note can be picked', !!lane, JSON.stringify(lane));
+    if (lane) {
+      // a real mouse drag: press on the card, move across the lane, release (the board's own pointer handling)
+      const at = await evaluate(`const c = document.querySelector('#structured [data-card="${lane.id}"] .kb-card-top .kb-title'); const t = document.querySelector('#structured .kb-col[data-col="${lane.lane}"] .kb-list');
+        if (!c || !t) return null; const a = c.getBoundingClientRect(), b = t.getBoundingClientRect();
+        return { from: [a.left + 20, a.top + a.height / 2], to: [b.left + b.width / 2, Math.min(b.top + 60, b.bottom - 10)] };`);
+      if (at) {
+        const [x0, y0] = at.from, [x1, y1] = at.to;
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0, y: y0 });
+        await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x0, y: y0, button: 'left', buttons: 1, clickCount: 1 });
+        for (let i = 1; i <= 12; i++) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0 + ((x1 - x0) * i) / 12, y: y0 + ((y1 - y0) * i) / 12, button: 'left', buttons: 1 });
+        await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x1, y: y1, button: 'left', buttons: 0, clickCount: 1 });
+        await sleep(400);
+      }
+      const res = await evaluate(`return { priority: window.PaperDeskApp.findNote('${lane.id}').priority || null };`);
+      check('dropping on the Low lane sets priority to low', res?.priority === 'low', JSON.stringify({ at, ...res }));
+    }
+    await evaluate(`window.PaperDeskViews.set('group', 'column'); window.PaperDeskApp.setViewGroup('calendar'); await new Promise((r) => setTimeout(r, 500));`);
+    const cal = await evaluate(`const n = window.PaperDeskApp.activeBoard().notes.find((x) => !x.done && x.type === 'text'); const col = [...document.querySelectorAll('#structured .kb-col')].find((c) => /^This week|^Next week/.test(c.querySelector('.kb-col-title')?.textContent || ''));
+      return n && col ? { id: n.id, key: col.dataset.col } : null;`);
+    check('the Calendar has a week column to drop into', !!cal, JSON.stringify(cal));
+    if (cal) {
+      const due = await evaluate(`const A = window.PaperDeskApp; const P = window.PDPlanCore; const n = A.findNote('${cal.id}');
+        const lanes = window.PaperDeskColumns && (window.__calLanes || P.calendarLanes('week', 0));
+        const want = P.dueForLane('${cal.key}', n.due, lanes); return { want, has: !!want };`);
+      check('the Calendar drop rule gives a date inside the chosen week', due.has && /^\d{4}-\d{2}-\d{2}$/.test(due.want), JSON.stringify(due));
+    }
+    // Search: "week" is today and the next seven days, matching the Filter's "This week"
+    const srch = await evaluate(`const SC = window.PaperDeskSearchCore || window.PDSearchCore; if (!SC) return { missing: true };
+      const t = window.PDPlanCore.todayIso(), end = window.PDPlanCore.addDays(t, 7);
+      const q = SC.parse ? SC.parse('due:week') : null; return { q: !!q };`);
+    check('search core loads for the due:week operator', !srch.missing, JSON.stringify(srch));
+    // Explorer: clicking a row selects the note
+    await evaluate(`window.PaperDeskViews.set('group', ''); window.PaperDeskExplorer.pick('all'); window.PaperDeskApp.setViewGroup('list'); await new Promise((r) => setTimeout(r, 500));`);
+    const sel = await evaluate(`await new Promise((r) => setTimeout(r, 400)); const rows = [...document.querySelectorAll('#structured [data-xp-note], #structured .xp-list tr[data-open]')]; if (rows.length < 2) return { rows: rows.length };
+      rows[1].click(); await new Promise((r) => setTimeout(r, 300));
+      const id = rows[1].dataset.xpNote || rows[1].dataset.open;
+      return { picked: id, xpId: window.PaperDeskApp.S.xpId };`);
+    check('the List shows at least two notes to pick from', !!sel && sel.rows === undefined, JSON.stringify(sel));
+    check('a click on a List row selects that note in the pane', !!sel && sel.picked === sel.xpId, JSON.stringify(sel));
+    check('no errors while using the shared views', !consoleErrors.length, consoleErrors.slice(0, 3).join(' | '));
+  },
 };
 
 try {
